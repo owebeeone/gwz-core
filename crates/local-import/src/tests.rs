@@ -12,6 +12,8 @@ use gwz_repo_contract::{ObjectFormat, ObjectId, RepoKey};
 use super::*;
 use crate::test_support::{RecordingTransport, TransportCall};
 
+mod receiver_only;
+
 const IMPORT: &str = "refs/gwz/local-imports/t1";
 
 fn oid(byte: u8) -> ObjectId {
@@ -126,13 +128,15 @@ fn import_ref_names_live_in_the_retained_namespace() {
 
 // --- pairing: decided before the transport is touched at all -------------
 
-/// Design §6: pairing is by member id, and a set mismatch — an id one
-/// workspace has and the other does not, in either direction — refuses the
-/// whole operation, aggregating both directions, with no fetch.
+/// Design §6: pairing is by member id, and a set mismatch refuses the whole
+/// operation, aggregating both directions, with no fetch: an id only the
+/// source records (whatever was selected), and a selected receiver the
+/// source does not record. An unselected id only the receiver records is no
+/// mismatch (operator ruling 2026-10-04): `mem_doc` is not reported.
 #[test]
 fn a_member_set_mismatch_refuses_aggregating_before_any_transport_call() {
     let mut transport = transport();
-    let mut request = request(vec![member("mem_app")]);
+    let mut request = request(vec![member("mem_app"), member("mem_lib")]);
     request.sources.retain(|participant| {
         participant.key != member("mem_lib") && participant.key != member("mem_doc")
     });
@@ -146,8 +150,8 @@ fn a_member_set_mismatch_refuses_aggregating_before_any_transport_call() {
     };
     assert_eq!(
         missing,
-        &vec![member("mem_doc"), member("mem_extra"), member("mem_lib")],
-        "both directions are reported at once, not just the selected one"
+        &vec![member("mem_extra"), member("mem_lib")],
+        "both directions are reported at once; the unselected receiver-only one is not"
     );
     assert!(moved.is_empty());
     assert!(error.effects().is_empty());
