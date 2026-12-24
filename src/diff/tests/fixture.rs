@@ -1,45 +1,14 @@
-//! Temp-repo fixtures and `git diff` parity helpers, in the style of the
-//! existing gitbackend tests (see `src/git/tests/g06.rs`): a self-cleaning
-//! `TempDir` under the system temp dir plus thin wrappers over the `git` CLI.
+//! Temp-repo fixtures and `git diff` parity helpers: the crate's self-cleaning
+//! `TempDir` (`crate::test_support`) plus thin wrappers over the `git` CLI.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::diff::{ComparisonSpec, RepoDiffEntry, RepoDiffManifest, RepoDiffOptions};
 
 pub(crate) use crate::git::{Git2Backend, GitBackend};
-
-/// A unique temp directory that removes itself on drop.
-pub(crate) struct TempDir {
-    pub(crate) path: PathBuf,
-}
-
-impl TempDir {
-    pub(crate) fn new(prefix: &str) -> Self {
-        let unique = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let path = std::env::temp_dir().join(format!(
-            "gwz-core-diff-{prefix}-{}-{unique}",
-            std::process::id()
-        ));
-        fs::create_dir_all(&path).unwrap();
-        Self { path }
-    }
-
-    pub(crate) fn path(&self) -> &Path {
-        &self.path
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.path);
-    }
-}
+pub(crate) use crate::test_support::TempDir;
 
 /// Initialize a repo with a deterministic identity and config so `git diff`
 /// output is stable across environments.

@@ -4,62 +4,23 @@ use std::io::Write;
 use std::net::{TcpListener, TcpStream};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use crate::git::{Git2Backend, GitBackend};
 use crate::model::{ErrorCode, ModelResult};
+use crate::test_support::GitDaemon;
 
 use super::*;
 
 const MEMBERS: [&str; 4] = ["m0", "m1", "m2", "m3"];
 
-struct Daemon(Child);
-
-impl Drop for Daemon {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}
-
-fn free_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
-}
-
 /// A slow remote: a `git daemon` over `base`, behind a proxy that holds every
 /// connection for a while and records how many it held at once.
-fn slow_server(base: &Path) -> (Daemon, u16, Arc<AtomicUsize>) {
-    let upstream = free_port();
-    let mut daemon = Daemon(
-        Command::new("git")
-            .args([
-                "daemon",
-                "--reuseaddr",
-                "--export-all",
-                "--enable=receive-pack",
-                "--listen=127.0.0.1",
-            ])
-            .arg(format!("--port={upstream}"))
-            .arg(format!("--base-path={}", base.display()))
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap(),
-    );
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while TcpStream::connect(("127.0.0.1", upstream)).is_err() {
-        assert!(daemon.0.try_wait().unwrap().is_none(), "git daemon exited");
-        assert!(Instant::now() < deadline, "git daemon did not start");
-        std::thread::sleep(Duration::from_millis(10));
-    }
+fn slow_server(base: &Path) -> (GitDaemon, u16, Arc<AtomicUsize>) {
+    let daemon = GitDaemon::start(base);
+    let upstream = daemon.port();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let peak = Arc::new(AtomicUsize::new(0));
@@ -93,7 +54,7 @@ fn slow_server(base: &Path) -> (Daemon, u16, Arc<AtomicUsize>) {
 
 struct Fixture {
     temp: TempDir,
-    _daemon: Daemon,
+    _daemon: GitDaemon,
     peak: Arc<AtomicUsize>,
     backend: Git2Backend,
 }
