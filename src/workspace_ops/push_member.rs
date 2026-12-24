@@ -117,11 +117,11 @@ where
                         .ok_or_else(|| {
                             ModelError::new(ErrorCode::MemberNotFound, "member not found")
                         })?;
-                    Ok(push_member(backend, &root, member, &request, true))
+                    Ok(plan_member_push(backend, &root, member, &request))
                 })
                 .collect::<ModelResult<Vec<_>>>()?;
             if push_root_selected {
-                responses.push(push_root(backend, &root, &request, true));
+                responses.push(plan_root_push(backend, &root, &request));
             }
 
             return Ok(crate::PushResponse {
@@ -145,11 +145,11 @@ where
                     .ok_or_else(|| {
                         ModelError::new(ErrorCode::MemberNotFound, "member not found")
                     })?;
-                Ok(push_member(backend, &root, member, &request, true))
+                Ok(plan_member_push(backend, &root, member, &request))
             })
             .collect::<ModelResult<Vec<_>>>()?;
         if push_root_selected {
-            preflight.push(push_root(backend, &root, &request, true));
+            preflight.push(plan_root_push(backend, &root, &request));
         }
         if preflight.iter().any(|response| {
             matches!(
@@ -417,12 +417,12 @@ where
         })
 }
 
-pub(crate) fn push_member<B>(
+/// Checks a member's push and says what it would do. Nothing is sent.
+fn plan_member_push<B>(
     backend: &B,
     root: &Path,
     member: &ManifestMember,
     request: &crate::PushRequest,
-    dry_run: bool,
 ) -> crate::MemberResponse
 where
     B: GitBackend,
@@ -473,63 +473,29 @@ where
     if let Err(error) = backend.validate_remote_identity(&member_root, &remote, true) {
         return push_policy_member_error(member, source_kind, request, error);
     }
-    if dry_run {
-        let (status, planned) = super::push_state::planned_push(
-            backend,
-            &member_root,
-            request,
-            &remote,
-            &head,
-            refspec,
-        );
-        return crate::MemberResponse {
-            member_id: member.id.clone(),
-            member_path: member.path.clone(),
-            source_kind,
-            status,
-            error: None,
-            planned: Some(planned),
-            state: None,
-            git_status: None,
-            target_kind: Some(crate::TargetKind::Member),
-            lock_match: None,
-            lock_difference_reasons: None,
-            url_resolution: None,
-        };
-    }
-
-    match backend.push(&member_root, &remote, &refspec) {
-        Ok(_) => crate::MemberResponse {
-            member_id: member.id.clone(),
-            member_path: member.path.clone(),
-            source_kind,
-            status: crate::MemberStatus::Ok,
-            error: None,
-            planned: None,
-            state: None,
-            git_status: None,
-            target_kind: Some(crate::TargetKind::Member),
-            lock_match: None,
-            lock_difference_reasons: None,
-            url_resolution: None,
-        },
-        Err(error) if error.code == ErrorCode::MissingRemote => {
-            push_member_error(member, source_kind, error, crate::MemberStatus::Failed)
-        }
-        Err(error) => push_member_error(
-            member,
-            source_kind,
-            ModelError::new(ErrorCode::RemoteRejected, error.message),
-            crate::MemberStatus::Failed,
-        ),
+    let (status, planned) =
+        super::push_state::planned_push(backend, &member_root, request, &remote, &head, refspec);
+    crate::MemberResponse {
+        member_id: member.id.clone(),
+        member_path: member.path.clone(),
+        source_kind,
+        status,
+        error: None,
+        planned: Some(planned),
+        state: None,
+        git_status: None,
+        target_kind: Some(crate::TargetKind::Member),
+        lock_match: None,
+        lock_difference_reasons: None,
+        url_resolution: None,
     }
 }
 
-pub(crate) fn push_root<B>(
+/// Checks the root's push and says what it would do. Nothing is sent.
+fn plan_root_push<B>(
     backend: &B,
     root: &Path,
     request: &crate::PushRequest,
-    dry_run: bool,
 ) -> crate::MemberResponse
 where
     B: GitBackend,
@@ -562,58 +528,32 @@ where
     if let Err(error) = backend.validate_remote_identity(root, &remote, true) {
         return push_root_error(error, crate::MemberStatus::Rejected);
     }
-    if dry_run {
-        let dependencies = super::publication::freeze_root_request(backend, root, request)
-            .and_then(|pinned| super::publication::root_dependencies(backend, root, &pinned));
-        let validated = dependencies.and_then(|dependencies| {
-            for dependency in dependencies {
-                super::publication::validate_dependency_identity(backend, &dependency)?;
-            }
-            Ok(())
-        });
-        if let Err(error) = validated {
-            return push_root_error(error, crate::MemberStatus::Rejected);
+    let dependencies = super::publication::freeze_root_request(backend, root, request)
+        .and_then(|pinned| super::publication::root_dependencies(backend, root, &pinned));
+    let validated = dependencies.and_then(|dependencies| {
+        for dependency in dependencies {
+            super::publication::validate_dependency_identity(backend, &dependency)?;
         }
-        let (status, planned) =
-            super::push_state::planned_push(backend, root, request, &remote, &head, refspec);
-        return crate::MemberResponse {
-            member_id: "@root".to_owned(),
-            member_path: ".".to_owned(),
-            source_kind: crate::SourceKind::Git,
-            status,
-            error: None,
-            planned: Some(planned),
-            state: None,
-            git_status: None,
-            target_kind: Some(crate::TargetKind::Root),
-            lock_match: None,
-            lock_difference_reasons: None,
-            url_resolution: None,
-        };
+        Ok(())
+    });
+    if let Err(error) = validated {
+        return push_root_error(error, crate::MemberStatus::Rejected);
     }
-
-    match backend.push(root, &remote, &refspec) {
-        Ok(_) => crate::MemberResponse {
-            member_id: "@root".to_owned(),
-            member_path: ".".to_owned(),
-            source_kind: crate::SourceKind::Git,
-            status: crate::MemberStatus::Ok,
-            error: None,
-            planned: None,
-            state: None,
-            git_status: None,
-            target_kind: Some(crate::TargetKind::Root),
-            lock_match: None,
-            lock_difference_reasons: None,
-            url_resolution: None,
-        },
-        Err(error) if error.code == ErrorCode::MissingRemote => {
-            push_root_error(error, crate::MemberStatus::Failed)
-        }
-        Err(error) => push_root_error(
-            ModelError::new(ErrorCode::RemoteRejected, error.message),
-            crate::MemberStatus::Failed,
-        ),
+    let (status, planned) =
+        super::push_state::planned_push(backend, root, request, &remote, &head, refspec);
+    crate::MemberResponse {
+        member_id: "@root".to_owned(),
+        member_path: ".".to_owned(),
+        source_kind: crate::SourceKind::Git,
+        status,
+        error: None,
+        planned: Some(planned),
+        state: None,
+        git_status: None,
+        target_kind: Some(crate::TargetKind::Root),
+        lock_match: None,
+        lock_difference_reasons: None,
+        url_resolution: None,
     }
 }
 
@@ -819,11 +759,6 @@ fn finish_prepared_push(
         Ok(_) => response.status = crate::MemberStatus::Ok,
         Err(error) => {
             response.status = crate::MemberStatus::Failed;
-            let error = if error.code == ErrorCode::MissingRemote {
-                error
-            } else {
-                ModelError::new(ErrorCode::RemoteRejected, error.message)
-            };
             response.error = Some(crate::GwzError::from(
                 &error.with_member(&response.member_id, &response.member_path),
             ));

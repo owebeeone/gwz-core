@@ -3,6 +3,7 @@ mod git_host;
 mod git_transfer_progress;
 mod gitbackend;
 mod index_status_char;
+pub(crate) mod remote_failure;
 #[cfg(test)]
 mod tests;
 mod url_scheme;

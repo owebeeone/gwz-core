@@ -38,13 +38,20 @@ answer ends the attempt.
 On Windows, `SSH_AUTH_SOCK` must be unset or a local pipe (`\\.\pipe\<name>`)
 unless Pageant is running.
 
+A failed clone, fetch, push, listing or remote file read reports why under its
+own code, from `remote_unreachable` to `remote_busy` (see
+[Error Catalog](ErrorCatalog.md)); `remote_rejected` is only the server's own
+refusal. libgit2 does not always say why: a failure it leaves open stays
+`git_command_failed`, with its message.
+
 ## Credentials
 
 Credential behavior is intentionally bounded:
 
 - SSH uses `ssh-agent` and offers the agent identity once per connection.
 - If the agent identity is rejected, GWZ returns a clear authentication error
-  rather than retrying indefinitely.
+  rather than retrying indefinitely. If the server's answer came too late, the
+  error is a timeout (`remote_timed_out`) and not a rejected identity.
 - Username credentials are supplied when libgit2 asks for username-only auth.
 - HTTPS username/password helpers are used only when credential helpers are
   allowed.

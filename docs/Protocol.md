@@ -228,6 +228,9 @@ verification.
 - Keep field tags stable.
 - Do not reuse retired tags or names.
 - Prefer additive optional fields.
+- A new enum value is not additive for an older client: it refuses the whole
+  response that holds one. `GwzErrorCode` 73 to 80, which say why a call to a
+  remote failed, need a client generated from this schema or a later one.
 - Regenerate bindings, corpus, and catalog after schema edits.
 - Keep Rust API, protocol API, and workspace artifact schemas documented as
   separate contracts.

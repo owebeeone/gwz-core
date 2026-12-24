@@ -189,7 +189,17 @@ from taut.ir.load import load_schema
 # MEASURED additive, not assumed: removing exactly that one enum member from
 # the new IR reproduced the previous pin below exactly.
 #   was: 4b6cf3fd9fb9d0a9338a7a25aa305435eb01ef9219f4ad80b0dad705d4301ee6
-PRE_LOG_WIRE_SHA256 = "4d377a496c8905293b5e9b53392b70867cf6dafccbb623841a623dbd2d555f14"
+#
+# Moved deliberately again on 2026-12-25, when a failed call to a remote
+# began to say why it failed: it adds exactly eight GwzErrorCode members,
+# remote_unreachable (73), remote_timed_out (74), connection_lost (75),
+# sign_in_refused (76), server_identity_refused (77), remote_protocol_error
+# (78), cancelled (79) and remote_busy (80). No existing message, field,
+# slot, enum member or method changed. MEASURED additive, not assumed:
+# removing exactly those eight enum members from the new IR reproduced the
+# previous pin below exactly.
+#   was: 4d377a496c8905293b5e9b53392b70867cf6dafccbb623841a623dbd2d555f14
+PRE_LOG_WIRE_SHA256 = "671c7756edcf9a47a42568fc913bac12881361334d8dfdcb113d8af54ed780c7"
 LOG_METHODS = {"log", "log.output"}
 
 

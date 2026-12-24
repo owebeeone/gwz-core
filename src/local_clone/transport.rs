@@ -47,10 +47,12 @@ fn map_error(path: &Path, error: ModelError) -> TransportError {
         crate::model::ErrorCode::InvalidRequest => TransportError::NotLocal {
             detail: error.message,
         },
-        crate::model::ErrorCode::RemoteRejected => TransportError::Rejected {
-            refspec: String::new(),
-            detail: error.message,
-        },
+        crate::model::ErrorCode::SignInRefused | crate::model::ErrorCode::RemoteRejected => {
+            TransportError::Rejected {
+                refspec: String::new(),
+                detail: error.message,
+            }
+        }
         _ => TransportError::Repository {
             path: path.to_path_buf(),
             detail: error.message,
@@ -139,5 +141,33 @@ impl<B: GitBackend> LocalTransport for BackendLocalTransport<'_, B> {
             .map_err(|error| map_error(repository, error))?
             .map(|hex| object_id_from_hex(&hex))
             .transpose()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::ErrorCode;
+
+    #[test]
+    fn a_refusal_is_a_sign_in_or_a_no_from_the_server_and_nothing_else() {
+        let refused = |code| {
+            let error = map_error(Path::new("r"), ModelError::new(code, "said no"));
+            matches!(error, TransportError::Rejected { .. })
+        };
+        assert!(refused(ErrorCode::RemoteRejected));
+        assert!(refused(ErrorCode::SignInRefused));
+        for code in [
+            ErrorCode::RemoteUnreachable,
+            ErrorCode::RemoteTimedOut,
+            ErrorCode::ConnectionLost,
+            ErrorCode::ServerIdentityRefused,
+            ErrorCode::RemoteProtocolError,
+            ErrorCode::Cancelled,
+            ErrorCode::RemoteBusy,
+            ErrorCode::GitCommandFailed,
+        ] {
+            assert!(!refused(code), "{code:?}");
+        }
     }
 }

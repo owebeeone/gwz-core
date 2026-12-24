@@ -81,6 +81,14 @@ impl From<model::ErrorCode> for generated::GwzErrorCode {
             model::ErrorCode::UnknownEvidence => Self::UnknownEvidence,
             model::ErrorCode::DisposalIncomplete => Self::DisposalIncomplete,
             model::ErrorCode::UrlSchemeUnavailable => Self::UrlSchemeUnavailable,
+            model::ErrorCode::RemoteUnreachable => Self::RemoteUnreachable,
+            model::ErrorCode::RemoteTimedOut => Self::RemoteTimedOut,
+            model::ErrorCode::ConnectionLost => Self::ConnectionLost,
+            model::ErrorCode::SignInRefused => Self::SignInRefused,
+            model::ErrorCode::ServerIdentityRefused => Self::ServerIdentityRefused,
+            model::ErrorCode::RemoteProtocolError => Self::RemoteProtocolError,
+            model::ErrorCode::Cancelled => Self::Cancelled,
+            model::ErrorCode::RemoteBusy => Self::RemoteBusy,
         }
     }
 }

@@ -69,7 +69,10 @@ where
                     Err(error)
                         if quiet_clone
                             && !existed_before
-                            && error.code == ErrorCode::RemoteRejected =>
+                            && matches!(
+                                error.code,
+                                ErrorCode::SignInRefused | ErrorCode::RemoteRejected
+                            ) =>
                     {
                         match std::fs::remove_dir_all(&member_root) {
                             Ok(()) => {}

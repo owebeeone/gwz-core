@@ -1308,6 +1308,19 @@ fn error_code_wire_values_are_pinned() {
         gwz_core::GwzErrorCode::from(gwz_core::model::ErrorCode::UrlSchemeUnavailable),
         GwzErrorCode::UrlSchemeUnavailable
     );
+    for (code, wire) in [
+        (GwzErrorCode::RemoteUnreachable, 73),
+        (GwzErrorCode::RemoteTimedOut, 74),
+        (GwzErrorCode::ConnectionLost, 75),
+        (GwzErrorCode::SignInRefused, 76),
+        (GwzErrorCode::ServerIdentityRefused, 77),
+        (GwzErrorCode::RemoteProtocolError, 78),
+        (GwzErrorCode::Cancelled, 79),
+        (GwzErrorCode::RemoteBusy, 80),
+    ] {
+        assert_eq!(code.wire(), wire);
+        assert_eq!(GwzErrorCode::from_wire(wire).ok(), Some(code));
+    }
     let disposal = [
         GwzErrorCode::UnwaivedHazard,
         GwzErrorCode::UnknownEvidence,

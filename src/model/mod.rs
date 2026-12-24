@@ -33,6 +33,8 @@ pub enum ErrorCode {
     LockNotFound,
     TagNotFound,
     TagInvalid,
+    /// The server answered and said no, to the whole request or to one ref.
+    /// gwz's own refusals to publish a root use it too.
     RemoteRejected,
     GitCommandFailed,
     ExternalToolMissing,
@@ -135,6 +137,29 @@ pub enum ErrorCode {
     /// known-host URL, for example a nonstandard port (wire `url_scheme_unavailable`
     /// = 72; gwz-dev dev-docs/GwzUrlSchemePlan.md §2.5).
     UrlSchemeUnavailable,
+    /// No connection to the remote could be made: its name did not resolve, or
+    /// the host refused or could not be reached (wire `remote_unreachable` = 73).
+    RemoteUnreachable,
+    /// A time limit passed while waiting for the remote (wire
+    /// `remote_timed_out` = 74).
+    RemoteTimedOut,
+    /// A connection that was made ended early, during sign-in included (wire
+    /// `connection_lost` = 75).
+    ConnectionLost,
+    /// The server did not accept who we are, or nothing could be offered (wire
+    /// `sign_in_refused` = 76).
+    SignInRefused,
+    /// The server's SSH host key is unknown or has changed, or its TLS
+    /// certificate is not trusted (wire `server_identity_refused` = 77).
+    ServerIdentityRefused,
+    /// A failed handshake, an answer that is not the protocol, or a redirect
+    /// that was not followed (wire `remote_protocol_error` = 78).
+    RemoteProtocolError,
+    /// The caller cancelled the call (wire `cancelled` = 79).
+    Cancelled,
+    /// A limit on this machine, or a server refusing for load; it can be tried
+    /// again later (wire `remote_busy` = 80).
+    RemoteBusy,
 }
 
 #[derive(Clone, Debug, PartialEq)]

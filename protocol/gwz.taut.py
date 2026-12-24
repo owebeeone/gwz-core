@@ -827,7 +827,27 @@ SCHEMA = schema(
          disposal_incomplete=71,
          # A requested URL scheme cannot be derived for a known-host URL
          # (2026-09-12, gwz-dev dev-docs/GwzUrlSchemePlan.md §2.5).
-         url_scheme_unavailable=72),
+         url_scheme_unavailable=72,
+         # Why a call to a remote failed (2026-12-25). `remote_rejected` (22)
+         # is now only the server's own refusal; every network failure used to
+         # be reported as that or as git_command_failed.
+         # The name did not resolve, or no connection could be made.
+         remote_unreachable=73,
+         # A time limit passed while waiting for the server.
+         remote_timed_out=74,
+         # A connection that was made ended early.
+         connection_lost=75,
+         # The server did not accept who we are, or nothing could be offered.
+         sign_in_refused=76,
+         # An SSH host key or TLS certificate that is not trusted.
+         server_identity_refused=77,
+         # A failed handshake, an answer that is not the protocol, or a
+         # redirect that was not followed.
+         remote_protocol_error=78,
+         # The caller cancelled the call.
+         cancelled=79,
+         # A limit here or a server under load; it can be tried again later.
+         remote_busy=80),
 
     # Compatibility wave required to execute an allocated durable merge record.
     MergeRecordRequiredWave=Enum(

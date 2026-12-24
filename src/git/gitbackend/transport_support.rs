@@ -1,5 +1,6 @@
 use super::transport_observations::TransportAttempt;
 use super::*;
+use crate::git::remote_failure::unanswered_sign_in;
 
 pub(crate) mod identity;
 
@@ -169,11 +170,13 @@ pub(crate) fn remote_callbacks<'a>(
     let mut helpers = credential_helpers;
     let mut helper_answered = false;
     callbacks.credentials(move |url, username_from_url, allowed_types| {
-        if ssh_attempts != 0
-            && allowed_types.is_ssh_key()
-            && let Some(attempt) = &attempt
-        {
-            attempt.rejected();
+        if ssh_attempts != 0 && allowed_types.is_ssh_key() {
+            if let Some(unanswered) = unanswered_sign_in() {
+                return Err(unanswered);
+            }
+            if let Some(attempt) = &attempt {
+                attempt.rejected();
+            }
         }
         if helper_answered && allowed_types.is_user_pass_plaintext() {
             if let Some(attempt) = &attempt {

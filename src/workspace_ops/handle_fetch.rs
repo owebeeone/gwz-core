@@ -425,12 +425,7 @@ where
     B: GitBackend,
 {
     let before = backend.read_ref(&target.path, upstream)?;
-    backend
-        .fetch(&target.path, remote)
-        .map_err(|error| match error.code {
-            ErrorCode::MissingRemote => error,
-            _ => ModelError::new(ErrorCode::RemoteRejected, error.message),
-        })?;
+    backend.fetch(&target.path, remote)?;
     let after = backend.read_ref(&target.path, upstream)?;
     let result = if before == after {
         crate::FetchResult::Unchanged

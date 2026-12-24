@@ -746,6 +746,14 @@ has no service method and no handler that executes commands.
 | unknown_evidence | 70 |
 | disposal_incomplete | 71 |
 | url_scheme_unavailable | 72 |
+| remote_unreachable | 73 |
+| remote_timed_out | 74 |
+| connection_lost | 75 |
+| sign_in_refused | 76 |
+| server_identity_refused | 77 |
+| remote_protocol_error | 78 |
+| cancelled | 79 |
+| remote_busy | 80 |
 
 ### MergeRecordRequiredWave
 
@@ -931,6 +939,7 @@ has no service method and no handler that executes commands.
 | unchanged | 1 |
 | no_upstream | 2 |
 | failed | 3 |
+| planned | 4 |
 
 ### RemoteCheck
 

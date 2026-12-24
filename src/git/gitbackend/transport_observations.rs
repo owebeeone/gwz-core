@@ -95,6 +95,11 @@ impl TransportAttempt {
             .unwrap_or_else(|error| error.into_inner())
             .authenticated = Some(false);
     }
+    /// The error for the libgit2 call this attempt made.
+    pub(crate) fn failed(&self, error: git2::Error) -> crate::model::ModelError {
+        let row = self.0.lock().unwrap_or_else(|error| error.into_inner());
+        crate::git::remote_failure::remote_error(error, row.credential_offered)
+    }
     pub(crate) fn succeeded(&self) {
         let mut row = self.0.lock().unwrap_or_else(|error| error.into_inner());
         if row.credential_offered {

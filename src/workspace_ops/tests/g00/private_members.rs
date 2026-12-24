@@ -8,6 +8,9 @@ use std::sync::{
 use std::thread;
 use std::time::Duration;
 
+/// Given to `RefusingServer` in place of a status: it closes without an answer.
+const HANGS_UP: u16 = 0;
+
 pub(super) struct RefusingServer {
     pub(super) url: String,
     stop: Arc<AtomicBool>,
@@ -42,6 +45,9 @@ impl RefusingServer {
                                 _ => break,
                             }
                             assert!(request.len() <= 65536, "fixture request too large");
+                        }
+                        if status == HANGS_UP {
+                            continue;
                         }
                         let challenge = if status == 401 {
                             "WWW-Authenticate: Basic realm=\"fixture\"\r\n"
@@ -106,18 +112,53 @@ fn the_refusing_server_waits_for_a_request_that_follows_the_connection() {
 
 #[test]
 fn private_member_clone_access_refusals_are_quiet_and_preserve_public_clones() {
+    // 401 is a refused sign-in, the other two are refusals by the server.
     for status in [401, 403, 404] {
-        clone_case(status, true, true);
+        clone_case(&RefusingServer::new(status).url, true, None);
     }
 }
 
 #[test]
 fn public_member_access_refusal_and_private_server_failure_remain_errors() {
-    clone_case(404, false, false);
-    clone_case(500, true, false);
+    clone_case(
+        &RefusingServer::new(401).url,
+        false,
+        Some(ErrorCode::SignInRefused),
+    );
+    clone_case(
+        &RefusingServer::new(404).url,
+        false,
+        Some(ErrorCode::RemoteRejected),
+    );
+    clone_case(
+        &RefusingServer::new(500).url,
+        true,
+        Some(ErrorCode::GitCommandFailed),
+    );
 }
 
-fn clone_case(status: u16, private: bool, succeeds: bool) {
+#[test]
+fn a_private_member_that_cannot_be_reached_or_hangs_up_is_an_error() {
+    let port = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    clone_case(
+        &format!("http://127.0.0.1:{port}/private.git"),
+        true,
+        Some(ErrorCode::RemoteUnreachable),
+    );
+    clone_case(
+        &RefusingServer::new(HANGS_UP).url,
+        true,
+        Some(ErrorCode::ConnectionLost),
+    );
+}
+
+/// Clones a workspace with a public member and one at `secret_url`. The clone
+/// leaves that member out quietly, or fails with `failure`.
+fn clone_case(secret_url: &str, private: bool, failure: Option<ErrorCode>) {
     let temp = TempDir::new("private-member-clone");
     let backend = Git2Backend::new();
     let source = temp.path().join("source");
@@ -125,12 +166,11 @@ fn clone_case(status: u16, private: bool, succeeds: bool) {
     handle_create_workspace(create_workspace_request(&source), "create").unwrap();
     let remote = RemoteFixture::new("private-member-public");
     let commit = remote.commit_and_push("README.md", "public", "initial", &backend);
-    let server = RefusingServer::new(status);
     write_pull_fixture(
         &source,
         vec![
             ("mem_app", "repos/app", remote.remote_url(), &commit),
-            ("mem_secret", "repos/secret", &server.url, &commit),
+            ("mem_secret", "repos/secret", secret_url, &commit),
         ],
     );
     // Inject YAML so the pre-feature code can execute this regression test.
@@ -151,7 +191,7 @@ fn clone_case(status: u16, private: bool, succeeds: bool) {
         "clone",
         &events,
     );
-    if succeeds {
+    let Some(failure) = failure else {
         let response = result.unwrap();
         assert_eq!(
             response.response.meta.aggregate_status,
@@ -204,16 +244,13 @@ fn clone_case(status: u16, private: bool, succeeds: bool) {
         let secret = members.iter().find(|m| m.id == "mem_secret").unwrap();
         assert!(!secret.materialized, "nothing is on disk for mem_secret");
         assert_eq!(secret.note.as_deref(), Some("private, skipped"));
-    } else {
-        assert!(
-            result.is_err(),
-            "public access and non-access failures must remain errors"
-        );
-        assert!(
-            !target.join("repos/app").exists(),
-            "ordinary rollback remains unchanged"
-        );
-    }
+        return;
+    };
+    assert_eq!(result.unwrap_err().code, failure);
+    assert!(
+        !target.join("repos/app").exists(),
+        "ordinary rollback remains unchanged"
+    );
 }
 
 #[test]

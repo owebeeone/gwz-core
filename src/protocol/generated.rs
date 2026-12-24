@@ -1591,6 +1591,14 @@ pub enum GwzErrorCode {
     UnknownEvidence,
     DisposalIncomplete,
     UrlSchemeUnavailable,
+    RemoteUnreachable,
+    RemoteTimedOut,
+    ConnectionLost,
+    SignInRefused,
+    ServerIdentityRefused,
+    RemoteProtocolError,
+    Cancelled,
+    RemoteBusy,
 }
 impl GwzErrorCode {
     pub fn wire(self) -> i64 { match self {
@@ -1667,6 +1675,14 @@ impl GwzErrorCode {
         Self::UnknownEvidence => 70,
         Self::DisposalIncomplete => 71,
         Self::UrlSchemeUnavailable => 72,
+        Self::RemoteUnreachable => 73,
+        Self::RemoteTimedOut => 74,
+        Self::ConnectionLost => 75,
+        Self::SignInRefused => 76,
+        Self::ServerIdentityRefused => 77,
+        Self::RemoteProtocolError => 78,
+        Self::Cancelled => 79,
+        Self::RemoteBusy => 80,
     } }
     pub fn from_wire(v: i64) -> Result<Self, DecodeError> { Ok(match v {
         0 => Self::Ok,
@@ -1742,6 +1758,14 @@ impl GwzErrorCode {
         70 => Self::UnknownEvidence,
         71 => Self::DisposalIncomplete,
         72 => Self::UrlSchemeUnavailable,
+        73 => Self::RemoteUnreachable,
+        74 => Self::RemoteTimedOut,
+        75 => Self::ConnectionLost,
+        76 => Self::SignInRefused,
+        77 => Self::ServerIdentityRefused,
+        78 => Self::RemoteProtocolError,
+        79 => Self::Cancelled,
+        80 => Self::RemoteBusy,
         _ => return Err(DecodeError::UnknownEnum { enum_name: "GwzErrorCode", value: v }),
     }) }
 }

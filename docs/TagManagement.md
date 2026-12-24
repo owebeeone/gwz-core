@@ -77,5 +77,7 @@ Common errors:
 - `tag_not_found`: materialization target tag is absent from all members.
 - `tag_invalid`: Git rejected tag create/delete/fetch/push in a tag-specific
   path.
-- `missing_remote` or `remote_rejected`: remote tag operations cannot reach or
-  update the configured remote.
+- `missing_remote`: there is no remote to use.
+- `remote_rejected`: the server refused a remote tag operation. One that failed
+  before the server could answer it has the code of its cause, such as
+  `remote_unreachable` or `sign_in_refused` (see [Error Catalog](ErrorCatalog.md)).
