@@ -29,11 +29,11 @@
 | `tag_invalid` | Git rejected a tag operation after tag-specific error mapping. | Inspect the message, local tag state, signing config, or remote tag policy. |
 | `remote_rejected` | The server answered and refused: no access to the repository, no such repository, or a ref it would not update (a hook, a protected branch, not a fast-forward). gwz's own refusal to publish a root uses it too. | Inspect the address, the account's access, protected refs, or the refspec. |
 | `remote_unreachable` | The host name did not resolve, or the host refused the connection or could not be reached. | Check the address, the network, and that the server runs. |
-| `remote_timed_out` | A time limit passed while connecting, signing in, or waiting for data. | Retry, or allow a longer timeout. |
+| `remote_timed_out` | A time limit passed while connecting, signing in, or waiting for data. On Windows there is no limit on waiting for an HTTP or HTTPS server that accepted the connection. | Retry, or allow a longer timeout. |
 | `connection_lost` | The connection ended early: before or during an answer, or during an SSH sign-in before a key was offered. | Retry. |
 | `sign_in_refused` | The server did not accept the credential, or there was none to offer. An SSH server that hangs up during sign-in after a key was offered counts too: it does so when it was offered too many keys. | Check the SSH key, `ssh-agent`, or the Git credential helper; with many keys in the agent, name one with `--identity`. |
 | `server_identity_refused` | The SSH host key is unknown or has changed, or the TLS certificate is not trusted. | Verify the server first, then update `known_hosts` or the trusted certificates. |
-| `remote_protocol_error` | The handshake failed, the answer was not Git's protocol, or a redirect was not followed. | Check that the address and port are those of a Git server. |
+| `remote_protocol_error` | The handshake failed, the answer was not Git's protocol, or a redirect was not followed. A server that hangs up during the SSH handshake reads like this too, and on Windows an HTTP server that hangs up without an answer. | Check that the address and port are those of a Git server. |
 | `cancelled` | The caller cancelled the call. No operation reports it yet. | Run it again if it is still wanted. |
 | `remote_busy` | A limit on this machine, or a server refusing for load (HTTP 429 or 503). | Retry later, or with fewer connections. |
 | `git_command_failed` | libgit2 or porcelain `git` primitive failed, or a call to a remote failed for a reason not told apart above. | Inspect the message and reproduce in the affected repo with Git. |

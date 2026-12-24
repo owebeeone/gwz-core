@@ -149,11 +149,13 @@ fn a_private_member_that_cannot_be_reached_or_hangs_up_is_an_error() {
         true,
         Some(ErrorCode::RemoteUnreachable),
     );
-    clone_case(
-        &RefusingServer::new(HANGS_UP).url,
-        true,
-        Some(ErrorCode::ConnectionLost),
-    );
+    // Windows has one text for no answer and for one that is not HTTP.
+    let lost = if cfg!(windows) {
+        ErrorCode::RemoteProtocolError
+    } else {
+        ErrorCode::ConnectionLost
+    };
+    clone_case(&RefusingServer::new(HANGS_UP).url, true, Some(lost));
 }
 
 /// Clones a workspace with a public member and one at `secret_url`. The clone

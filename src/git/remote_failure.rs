@@ -175,6 +175,7 @@ fn os(text: &str) -> Option<FailureKind> {
         "The connection with the server was terminated abnormally" => {
             Some(FailureKind::ConnectionLost)
         }
+        // Also for a server that hung up without an answer.
         "The server returned an invalid or unrecognized response" => Some(FailureKind::Protocol),
         _ => None,
     }
