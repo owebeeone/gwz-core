@@ -38,6 +38,7 @@ pub(crate) fn response_envelope(
     aggregate_status: crate::AggregateStatus,
     members: Vec<crate::MemberResponse>,
 ) -> crate::ResponseEnvelope {
+    let errors = crate::operation::copied_member_errors(aggregate_status, &members);
     crate::ResponseEnvelope {
         meta: crate::ResponseMeta {
             transport: None,
@@ -50,7 +51,7 @@ pub(crate) fn response_envelope(
             attribution: context.attribution.as_ref().map(Into::into),
         },
         members,
-        errors: Vec::new(),
+        errors,
     }
 }
 

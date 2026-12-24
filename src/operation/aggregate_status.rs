@@ -78,6 +78,36 @@ pub(crate) fn aggregate_status(report: &ExecutionReport) -> crate::AggregateStat
     }
 }
 
+/// The errors a `Partial`, `Failed` or `Rejected` result repeats in its
+/// top-level `errors`: a copy of the error of every member entry that failed or
+/// was refused, in member order, so a caller that reads only `errors` sees each
+/// failure. A skipped entry keeps its error to itself, and every other
+/// aggregate repeats none (gwz-cli docs/MachineOutput.md, "Failed, rejected and
+/// partial results").
+pub(crate) fn copied_member_errors(
+    aggregate_status: crate::AggregateStatus,
+    members: &[crate::MemberResponse],
+) -> Vec<crate::GwzError> {
+    if !matches!(
+        aggregate_status,
+        crate::AggregateStatus::Partial
+            | crate::AggregateStatus::Failed
+            | crate::AggregateStatus::Rejected
+    ) {
+        return Vec::new();
+    }
+    members
+        .iter()
+        .filter(|member| {
+            matches!(
+                member.status,
+                crate::MemberStatus::Failed | crate::MemberStatus::Rejected
+            )
+        })
+        .filter_map(|member| member.error.clone())
+        .collect()
+}
+
 pub(crate) fn member_execution_to_protocol(member: &MemberExecution) -> crate::MemberResponse {
     crate::MemberResponse {
         member_id: member
