@@ -5,6 +5,7 @@
 //! wrapper, and the real daemon went on listening as an orphan.
 
 use std::net::TcpStream;
+use std::time::{Duration, Instant};
 
 use super::{GitDaemon, TempDir};
 
@@ -20,6 +21,21 @@ fn after(taken: u16, times: usize) -> impl FnMut() -> u16 {
     }
 }
 
+/// Whether the port stops accepting. A connection makes the daemon start a
+/// helper, which holds the listening socket for the moment between its `fork`
+/// and `exec` and so can outlive the killed daemon by that much. An orphaned
+/// daemon listens for good.
+fn closes(port: u16) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while TcpStream::connect(("127.0.0.1", port)).is_ok() {
+        if Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    true
+}
+
 #[test]
 fn dropping_the_guard_leaves_nothing_listening_on_its_port() {
     let temp = TempDir::new("git-daemon-guard");
@@ -30,10 +46,7 @@ fn dropping_the_guard_leaves_nothing_listening_on_its_port() {
         "the daemon listens while the guard is held"
     );
     drop(daemon);
-    assert!(
-        TcpStream::connect(("127.0.0.1", port)).is_err(),
-        "a daemon outlived its guard on port {port}"
-    );
+    assert!(closes(port), "a daemon outlived its guard on port {port}");
 }
 
 #[test]
@@ -42,7 +55,7 @@ fn stopping_the_guard_closes_the_port_and_dropping_it_after_is_harmless() {
     let mut daemon = GitDaemon::start(temp.path());
     let port = daemon.port();
     daemon.stop();
-    assert!(TcpStream::connect(("127.0.0.1", port)).is_err());
+    assert!(closes(port));
     drop(daemon);
 }
 
