@@ -196,6 +196,26 @@ fn git(repo: &Path, args: &[&str]) {
     );
 }
 
+/// Push `refspec` from `repo` to its `origin`, through libgit2 as the rest of
+/// the suite reaches its local remotes. The `git` command line is not used for
+/// this: on Windows, an MSYS `git` reads a remote path such as `E:/x` as `x` on
+/// a host named `E`.
+fn push_origin(repo: &Path, refspec: &str) {
+    Git2Backend::without_credential_helpers()
+        .push(repo, "origin", refspec)
+        .unwrap();
+}
+
+/// Fetch `refspec` from `repo`'s `origin`, through libgit2 for the same reason.
+fn fetch_origin(repo: &Path, refspec: &str) {
+    git2::Repository::open(repo)
+        .unwrap()
+        .find_remote("origin")
+        .unwrap()
+        .fetch(&[refspec], None, None)
+        .unwrap();
+}
+
 /// Step 3.6, a deleted remote branch (§3.7): a member push through gwz writes
 /// `origin/main`, another clone deletes upstream's `main`, and a fetch that
 /// does not prune keeps that ref. A default push takes the member as up to
@@ -572,15 +592,9 @@ fn an_annotated_tag_on_the_remote_is_decided_by_its_peeled_row() {
     let fixture = ClonedMember::new("push-annotated-tag");
     let backend = &fixture.backend;
     annotated_tag(&fixture.upstream.source, "v1", &fixture.initial);
-    git(
-        &fixture.upstream.source,
-        &["push", "origin", "refs/tags/v1"],
-    );
+    push_origin(&fixture.upstream.source, "refs/tags/v1:refs/tags/v1");
     // The member holds the tag object, so only its kind can fail the query.
-    git(
-        &fixture.app,
-        &["fetch", "origin", "refs/tags/v1:refs/tags/v1"],
-    );
+    fetch_origin(&fixture.app, "refs/tags/v1:refs/tags/v1");
     let v1 = read_repo_ref(&fixture.app, "refs/tags/v1").unwrap();
     assert_ne!(v1, fixture.initial);
     let work = fixture.commit_work();
@@ -665,9 +679,9 @@ fn an_advertised_pull_ref_the_member_cannot_fetch_leaves_the_publish_remedy() {
             &[&initial],
         )
         .unwrap();
-    git(
+    push_origin(
         &fixture.upstream.source,
-        &["push", "origin", &format!("{pull}:refs/pull/1/head")],
+        &format!("{pull}:refs/pull/1/head"),
     );
     let work = fixture.commit_work();
     fixture.commit_root_lock(&work);
@@ -699,14 +713,11 @@ fn a_held_annotated_tag_to_a_tree_leaves_the_publish_remedy() {
         "tree-tag",
         &format!("{}^{{tree}}", fixture.initial),
     );
-    git(
+    push_origin(
         &fixture.upstream.source,
-        &["push", "origin", "refs/tags/tree-tag"],
+        "refs/tags/tree-tag:refs/tags/tree-tag",
     );
-    git(
-        &fixture.app,
-        &["fetch", "origin", "refs/tags/tree-tag:refs/tags/tree-tag"],
-    );
+    fetch_origin(&fixture.app, "refs/tags/tree-tag:refs/tags/tree-tag");
     let work = fixture.commit_work();
     fixture.commit_root_lock(&work);
 
@@ -751,18 +762,11 @@ fn a_locked_commit_published_nowhere_is_refused_with_the_publish_remedy() {
 fn a_locked_commit_the_member_never_fetched_is_refused_though_it_holds_a_branch() {
     let fixture = ClonedMember::new("push-unfetched-locked-branch");
     let (locked, root_head) = lock_a_commit_the_member_never_fetched(&fixture, |fixture| {
-        git(
+        push_origin(
             &fixture.upstream.source,
-            &[
-                "push",
-                "origin",
-                &format!("{}:refs/heads/old", fixture.initial),
-            ],
+            &format!("{}:refs/heads/old", fixture.initial),
         );
-        git(
-            &fixture.app,
-            &["fetch", "origin", "refs/heads/old:refs/heads/old"],
-        );
+        fetch_origin(&fixture.app, "refs/heads/old:refs/heads/old");
     });
 
     let response = fixture.push_root_only();
@@ -778,14 +782,8 @@ fn a_locked_commit_the_member_never_fetched_is_refused_though_it_holds_a_tag() {
     let fixture = ClonedMember::new("push-unfetched-locked-tag");
     let (locked, root_head) = lock_a_commit_the_member_never_fetched(&fixture, |fixture| {
         annotated_tag(&fixture.upstream.source, "v1", &fixture.initial);
-        git(
-            &fixture.upstream.source,
-            &["push", "origin", "refs/tags/v1"],
-        );
-        git(
-            &fixture.app,
-            &["fetch", "origin", "refs/tags/v1:refs/tags/v1"],
-        );
+        push_origin(&fixture.upstream.source, "refs/tags/v1:refs/tags/v1");
+        fetch_origin(&fixture.app, "refs/tags/v1:refs/tags/v1");
     });
 
     let response = fixture.push_root_only();
