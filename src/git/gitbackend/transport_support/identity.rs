@@ -237,7 +237,7 @@ fn unavailable() -> ModelError {
 
 pub(crate) fn configured_identity(path: &Path, remote: &str) -> ModelResult<Option<String>> {
     let repo = super::super::open_repo(path)?;
-    repo.find_remote(remote).map_err(crate::git::git_error)?;
+    crate::git::find_remote(&repo, remote)?;
     let local = repo
         .config()
         .map_err(crate::git::git_error)?
@@ -256,7 +256,7 @@ pub(crate) fn set_configured_identity(
     value: Option<&str>,
 ) -> ModelResult<()> {
     let repo = super::super::open_repo(path)?;
-    repo.find_remote(remote).map_err(crate::git::git_error)?;
+    crate::git::find_remote(&repo, remote)?;
     let mut local = repo
         .config()
         .map_err(crate::git::git_error)?

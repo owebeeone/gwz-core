@@ -220,7 +220,7 @@ impl GitBackend for Git2Backend {
     }
     fn validate_remote_identity(&self, path: &Path, remote: &str, push: bool) -> ModelResult<()> {
         let repo = open_repo(path)?;
-        let handle = repo.find_remote(remote).map_err(git_error)?;
+        let handle = find_remote(&repo, remote)?;
         let url = if push {
             handle
                 .pushurl()

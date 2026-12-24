@@ -6,6 +6,7 @@
 use std::path::Path;
 
 use crate::git::{Git2Backend, GitBackend};
+use crate::model::ErrorCode;
 
 use super::*;
 
@@ -510,6 +511,49 @@ fn a_named_remote_no_repository_has_is_refused_before_the_network_on_both_paths(
             response.response.meta.aggregate_status,
             crate::AggregateStatus::Rejected,
             "{label}: every selected row was refused before the network"
+        );
+    }
+}
+
+/// Every repository's configured SSH key is checked before any repository is
+/// contacted, as pull, push and tag do: one member's unusable key refuses the
+/// whole fetch, and no tracking ref moves.
+#[test]
+fn a_members_unusable_ssh_key_refuses_the_fetch_before_any_tracking_ref_moves() {
+    let temp = TempDir::new("fetch-identity-preflight");
+    let backend = Git2Backend::without_credential_helpers();
+    handle_create_workspace(create_workspace_request(temp.path()), "op_create").unwrap();
+
+    let fixture = RemoteFixture::new("fetch-identity-preflight-source");
+    fixture.commit_and_push("README.md", "one", "initial", &backend);
+    let first = add_member_from_remote(&backend, temp.path(), &fixture, "first");
+    let last = add_member_from_remote(&backend, temp.path(), &fixture, "last");
+    fixture.commit_and_push("README.md", "two", "second", &backend);
+    let repo = git2::Repository::open(&last).unwrap();
+    // Port 1 refuses at once, should a fetch ever try to connect.
+    repo.remote_set_url("origin", "ssh://git@127.0.0.1:1/repo")
+        .unwrap();
+    repo.config()
+        .unwrap()
+        .set_str("remote.origin.gwzSshIdentity", "missing-key")
+        .unwrap();
+    let tracked = backend
+        .read_ref(&first, "refs/remotes/origin/main")
+        .unwrap();
+
+    for dry_run in [true, false] {
+        let mut request = fetch_request();
+        request.meta.dry_run = Some(dry_run);
+
+        let error = handle_fetch(&backend, temp.path(), request, "op_fetch").unwrap_err();
+
+        assert_eq!(error.code, ErrorCode::PermissionDenied, "{}", error.message);
+        assert_eq!(
+            backend
+                .read_ref(&first, "refs/remotes/origin/main")
+                .unwrap(),
+            tracked,
+            "dry_run={dry_run}"
         );
     }
 }

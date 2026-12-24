@@ -5,6 +5,7 @@ use crate::git::{Git2Backend, GitBackend};
 use super::*;
 
 mod last_known_refs;
+mod missing_remote;
 mod push_url;
 
 #[test]
