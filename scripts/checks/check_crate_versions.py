@@ -80,6 +80,8 @@ VERSIONED_KINDS = ("dependencies", "build-dependencies")
 PATH_ONLY_KINDS = ("dev-dependencies",)
 DEPENDENCY_KINDS = VERSIONED_KINDS + PATH_ONLY_KINDS
 INTERNAL_PREFIX = "gwz-"
+# Published from the gwz-crates repository, on its own version line.
+NEIGHBOUR_CRATES = ("gwz-git-url",)
 INTERNAL_VERSION = re.compile(r"^0\.0\.[0-9]+$")
 PRODUCT_VERSION = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+(?:-rc\.[0-9]+)?$")
 RELEASE_TAG = re.compile(r"^v(?P<version>[0-9]+\.[0-9]+\.[0-9]+(?:-rc\.[0-9]+)?)$")
@@ -294,7 +296,7 @@ def check_dependencies(
                     "dependency goes to crates.io first (plan section 1)"
                 )
             package = str(spec.get("package", key))
-            if not package.startswith(INTERNAL_PREFIX):
+            if not package.startswith(INTERNAL_PREFIX) or package in NEIGHBOUR_CRATES:
                 continue
             path = spec.get("path")
             declared = spec.get("version")

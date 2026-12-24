@@ -39,6 +39,7 @@
 
 #![forbid(unsafe_code)]
 
+use gwz_git_url::{Kind, Platform, Problem, parse};
 use std::collections::BTreeSet;
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -310,49 +311,19 @@ pub trait RepoBuildPort {
 /// Design §4.2 keeps the source's `origin` URLs when they are not `file:`;
 /// §4.1's install removes filesystem and credential URLs from copied
 /// remotes and keeps "ordinary non-credential https/ssh origin URLs". This
-/// is that rule: drop a `file:` URL, a local path (absolute, `./`, `../`,
-/// `~`, a Windows drive, or a bare relative name), and any URL whose
-/// userinfo carries a secret. An `scp`-style `git@host:path` remote and a
-/// `user@host` URL without a password are ordinary remotes and are kept.
+/// is that rule: drop a `file://` URL, a local path (absolute, `./`, `../`,
+/// `~`, a Windows drive, or a bare relative name), an empty address, and any
+/// URL whose userinfo carries a secret. An `scp`-style `git@host:path` remote
+/// and a `user@host` URL without a password are ordinary remotes and are kept.
 pub fn origin_is_kept(url: &str) -> bool {
-    !(is_filesystem_url(url) || carries_credentials(url))
-}
-
-fn is_filesystem_url(url: &str) -> bool {
-    if url
-        .get(..5)
-        .is_some_and(|scheme| scheme.eq_ignore_ascii_case("file:"))
-    {
-        return true;
-    }
-    if url.starts_with('/')
-        || url.starts_with('\\')
-        || url.starts_with('~')
-        || url.starts_with("./")
-        || url.starts_with("../")
-    {
-        return true;
-    }
-    let mut chars = url.chars();
-    if let (Some(drive), Some(':'), Some(separator)) = (chars.next(), chars.next(), chars.next())
-        && drive.is_ascii_alphabetic()
-        && (separator == '\\' || separator == '/')
-    {
-        return true;
-    }
-    // Neither a scheme nor an `scp`-style `host:path`: an ordinary
-    // relative path, or nothing at all.
-    !url.contains("://") && !url.contains(':')
-}
-
-fn carries_credentials(url: &str) -> bool {
-    let Some((_, rest)) = url.split_once("://") else {
-        return false;
+    let address = parse(url, Platform::native());
+    let filesystem = match address.kind() {
+        Kind::Local | Kind::File | Kind::Invalid(Problem::Empty) => true,
+        // A path that is not UTF-8: gwz refuses it, plain Git follows it.
+        Kind::Invalid(Problem::BadEncoding) => url.starts_with("file://"),
+        _ => false,
     };
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or(rest);
-    authority
-        .rsplit_once('@')
-        .is_some_and(|(userinfo, _)| userinfo.contains(':'))
+    !filesystem && !address.has_password()
 }
 
 /// Build every repository of the captured freeze vector.

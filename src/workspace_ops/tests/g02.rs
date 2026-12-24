@@ -110,6 +110,31 @@ pub(crate) fn local_git_sources_bind_to_the_serialized_caller_but_remotes_do_not
             .unwrap(),
         "https://example.test/org/source.git"
     );
+    for kept in ["ftp://h/r", "file:r", "hg::https://h/r", "[::1]:r"] {
+        let got = resolve_invocation_git_source(caller.path(), kept).unwrap();
+        assert_eq!(got, kept);
+    }
+    for refused in ["", ":r", "https://", "file:///%ff", "-oProxyCommand=x:r"] {
+        let error = resolve_invocation_git_source(caller.path(), refused).unwrap_err();
+        assert_eq!(error.code, ErrorCode::InvalidRequest, "{refused}");
+    }
+}
+
+#[test]
+pub(crate) fn a_default_folder_name_comes_from_the_address() {
+    use crate::workspace_ops::handle_init_from_sources::repo_name_from_url;
+    // On Windows a drive path may double its slash.
+    if cfg!(windows) {
+        assert_eq!(repo_name_from_url("C://work/r"), "r");
+    }
+    for (url, name) in [
+        ("https://h/o/r.git", "r"),
+        ("git@h:", "h"),
+        ("dir/r/.git", "r"),
+        ("https://h:port/r", ""),
+    ] {
+        assert_eq!(repo_name_from_url(url), name, "{url}");
+    }
 }
 
 #[test]

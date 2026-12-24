@@ -4,6 +4,7 @@ use super::transport_support::{
     remote_push_options,
 };
 use super::*;
+use gwz_git_url::{Kind, Platform, Problem, parse};
 
 pub(super) fn clone_repo(
     backend: &Git2Backend,
@@ -276,11 +277,8 @@ fn admitted_local_peer(url: &str) -> ModelResult<String> {
             ),
         )
     };
-    if url.contains("://") {
-        return Err(refuse("URL schemes are not local paths"));
-    }
-    if url.starts_with("git@") || url.starts_with("ssh@") {
-        return Err(refuse("scp-like remote syntax is not a local path"));
+    if parse(url, Platform::native()).kind() != &Kind::Local {
+        return Err(refuse("a remote address is not a local path"));
     }
     let path = Path::new(url);
     if !path.is_dir() {
@@ -594,28 +592,12 @@ fn local_push_remote<'repo>(
 /// prefix that names an existing directory. Except on Windows, a `:` in such a
 /// URL selects SSH before the directory is tested. gwz registers no transport.
 fn served_by_local_transport(url: &str) -> bool {
-    let starts_with = |prefix: &str| {
-        url.get(..prefix.len())
-            .is_some_and(|start| start.eq_ignore_ascii_case(prefix))
-    };
-    if starts_with("file://") {
-        return true;
-    }
-    let smart = [
-        "git://",
-        "http://",
-        "https://",
-        "ssh://",
-        "ssh+git://",
-        "git+ssh://",
-    ];
-    if smart.into_iter().any(starts_with) {
-        return false;
-    }
-    if cfg!(windows) {
-        Path::new(url).is_dir()
-    } else {
-        !url.contains(':') && Path::new(url).is_dir()
+    match parse(url, Platform::native()).kind() {
+        Kind::File => true,
+        Kind::Ssh | Kind::Git | Kind::Https | Kind::Http => false,
+        // gwz-git-url refuses a path that is not UTF-8; libgit2 still serves it.
+        Kind::Invalid(Problem::BadEncoding) => url.starts_with("file://"),
+        _ => (cfg!(windows) || !url.contains(':')) && Path::new(url).is_dir(),
     }
 }
 
@@ -875,5 +857,21 @@ mod private_clone_access_tests {
             .code,
             ErrorCode::GitCommandFailed
         );
+    }
+
+    #[test]
+    fn the_local_transport_serves_what_libgit2_gives_it() {
+        let temp = tempfile::tempdir().unwrap();
+        let folder = temp.path().to_str().unwrap();
+        assert!(served_by_local_transport(folder));
+        assert!(served_by_local_transport("file:///srv/r"));
+        assert!(served_by_local_transport("file:///%ff"));
+        for url in ["https://h/r", "SSH://h/r", "git+ssh://h/r", "h:r", ""] {
+            assert!(!served_by_local_transport(url), "{url}");
+        }
+        assert!(admitted_local_peer(folder).is_ok());
+        for url in ["file:///srv/r", "git@h:r", "h:r", ""] {
+            assert!(admitted_local_peer(url).is_err(), "{url}");
+        }
     }
 }

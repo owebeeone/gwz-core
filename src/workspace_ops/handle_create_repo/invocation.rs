@@ -90,15 +90,14 @@ pub fn resolve_invocation_path(start: &Path, value: &str) -> ModelResult<PathBuf
 /// spelling. Every other value is a local filesystem operand and is made
 /// absolute before it reaches the Git backend.
 pub fn resolve_invocation_git_source(start: &Path, source: &str) -> ModelResult<String> {
-    if source.is_empty() {
-        return Err(invalid("Git source must not be empty"));
+    let address = gwz_git_url::parse(source, gwz_git_url::Platform::native());
+    match address.kind() {
+        gwz_git_url::Kind::Local => Ok(resolve_invocation_path(start, source)?
+            .to_string_lossy()
+            .into_owned()),
+        gwz_git_url::Kind::Invalid(problem) => Err(invalid(format!("Git source: {problem}"))),
+        _ => Ok(source.to_owned()),
     }
-    if source.contains("://") || crate::git::git_host(source).is_some() {
-        return Ok(source.to_owned());
-    }
-    Ok(resolve_invocation_path(start, source)?
-        .to_string_lossy()
-        .into_owned())
 }
 
 /// Resolve the workspace addressed by one request using its serialized caller

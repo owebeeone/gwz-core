@@ -6,7 +6,7 @@
 //! so every other host is passed through untouched, and a known-host URL that
 //! cannot express the wanted form is refused rather than guessed at.
 
-use super::git_host;
+use gwz_git_url::{Address, Kind, Platform};
 
 /// The remedy offered with every refusal.
 const REMEDY: &str = "use --url-scheme manifest for this run, or record a remote in the wanted form with `gwz repo sync`";
@@ -124,7 +124,12 @@ impl std::error::Error for UrlSchemeRefusal {}
 /// Accepts the same URL forms as `git_host`, and answers `None` for every other
 /// host, for local paths and for strings with no host at all.
 pub fn known_host(url: &str) -> Option<KnownHost> {
-    parse_git_url(url).and_then(|parsed| KnownHost::from_host(&parsed.host))
+    read(url).host().and_then(KnownHost::from_host)
+}
+
+/// Reads one URL as this system does.
+fn read(url: &str) -> Address {
+    gwz_git_url::parse(url, Platform::native())
 }
 
 /// Applies a scheme preference to one manifest URL.
@@ -134,16 +139,14 @@ pub fn known_host(url: &str) -> Option<KnownHost> {
 /// cannot be expressed in the requested form — a nonstandard port, a transport
 /// other than ssh/https, an empty repository path — is refused.
 pub fn derive(url: &str, scheme: UrlScheme) -> Result<UrlResolution, UrlSchemeRefusal> {
-    let parsed = parse_git_url(url);
-    let host_known = parsed
-        .as_ref()
-        .is_some_and(|parsed| KnownHost::from_host(&parsed.host).is_some());
+    let address = read(url);
+    let known = address.host().and_then(KnownHost::from_host);
+    let host_known = known.is_some();
     let mut effective = url.to_string();
-    if let Some(parsed) = &parsed
-        && host_known
+    if let Some(known) = known
         && let Some(target) = Target::of(scheme)
     {
-        effective = derive_known(url, parsed, target)?;
+        effective = derive_known(url, &address, known, target)?;
     }
     Ok(UrlResolution {
         manifest_url: url.to_string(),
@@ -162,18 +165,10 @@ pub fn scheme_only_difference(manifest_url: &str, observed_url: &str) -> bool {
     if manifest_url == observed_url || known_host(manifest_url).is_none() {
         return false;
     }
-    let Some(observed) = parse_git_url(observed_url) else {
-        return false;
-    };
-    let observed_form = match observed.form {
-        Form::Scp | Form::Ssh => UrlScheme::Ssh,
-        Form::Https => UrlScheme::Https,
-        Form::Other(_) => {
-            return false;
-        }
-    };
-    derive(manifest_url, observed_form)
-        .is_ok_and(|resolution| resolution.effective_url == observed_url)
+    written_scheme(observed_url).is_some_and(|observed_form| {
+        derive(manifest_url, observed_form)
+            .is_ok_and(|resolution| resolution.effective_url == observed_url)
+    })
 }
 
 /// True when `candidate` reaches the repository `committed` names, as far as
@@ -189,17 +184,16 @@ pub fn same_repository(committed: &str, candidate: &str) -> bool {
 /// The scheme a URL is written in: `Ssh` for the scp-like and `ssh://` forms,
 /// `Https` for `https://`, `None` for anything else, on any host.
 pub fn written_scheme(url: &str) -> Option<UrlScheme> {
-    let parsed = parse_git_url(url)?;
-    match parsed.form {
-        Form::Scp | Form::Ssh => Some(UrlScheme::Ssh),
-        Form::Https => Some(UrlScheme::Https),
-        Form::Other(_) => None,
+    match read(url).kind() {
+        Kind::Scp | Kind::Ssh => Some(UrlScheme::Ssh),
+        Kind::Https => Some(UrlScheme::Https),
+        _ => None,
     }
 }
 
 /// True for the two ssh forms, scp-like and `ssh://`, on any host.
 pub fn uses_ssh(url: &str) -> bool {
-    parse_git_url(url).is_some_and(|parsed| matches!(parsed.form, Form::Scp | Form::Ssh))
+    written_scheme(url) == Some(UrlScheme::Ssh)
 }
 
 /// The two derivable forms: [`UrlScheme`] without its no-op `Manifest`.
@@ -230,96 +224,53 @@ impl Target {
     }
 }
 
-/// The recognised URL forms.
-enum Form {
-    /// scp-like `[user@]host:path`, which carries no port.
-    Scp,
-    /// `ssh://[user@]host[:port]/path`.
-    Ssh,
-    /// `https://[user[:password]@]host[:port]/path`.
-    Https,
-    /// Any other URL scheme, which is derivable in neither direction.
-    Other(String),
-}
-
-/// One git URL split into the parts a derivation needs.
-struct Parsed {
-    /// The URL form.
-    form: Form,
-    /// Host name, lowercase.
-    host: String,
-    /// The explicit port, when the form carries one.
-    port: Option<u16>,
-    /// Repository path with no leading or trailing `/`.
-    path: String,
-}
-
-/// Splits a git URL that has a host; `None` for local paths and for strings with
-/// no host. The host comes from `git_host`, so the two agree exactly on which
-/// strings have one.
-fn parse_git_url(url: &str) -> Option<Parsed> {
-    let url = url.trim();
-    let host = git_host(url)?;
-    if url.contains("://") {
-        let parsed = url::Url::parse(url).ok()?;
-        let form = match parsed.scheme() {
-            "ssh" => Form::Ssh,
-            "https" => Form::Https,
-            other => Form::Other(other.to_string()),
-        };
-        return Some(Parsed {
-            form,
-            host,
-            port: parsed.port(),
-            path: repo_path(parsed.path()),
-        });
-    }
-    // scp-like: everything after the first colon is the path, ports and all.
-    let colon = url.find(':')?;
-    Some(Parsed {
-        form: Form::Scp,
-        host,
-        port: None,
-        path: repo_path(&url[colon + 1..]),
-    })
-}
-
-/// Normalises a repository path: one leading `/` and every trailing `/` are
-/// dropped; case, the `.git` suffix, nested groups and percent-encoding are all
-/// kept as written.
-fn repo_path(raw: &str) -> String {
-    raw.strip_prefix('/')
-        .unwrap_or(raw)
-        .trim_end_matches('/')
-        .to_string()
-}
-
 /// Rewrites a known-host URL into `target`'s form, or refuses.
-fn derive_known(url: &str, parsed: &Parsed, target: Target) -> Result<String, UrlSchemeRefusal> {
-    if parsed.path.is_empty() {
+fn derive_known(
+    url: &str,
+    address: &Address,
+    host: KnownHost,
+    target: Target,
+) -> Result<String, UrlSchemeRefusal> {
+    // Case, the `.git` suffix, nested groups and percent-encoding stay as written.
+    // A URL's query and fragment are not part of the repository's name.
+    let ends: &[char] = match address.kind() {
+        Kind::Scp => &[],
+        _ => &['?', '#'],
+    };
+    let path = address.written_path().split(ends).next().unwrap_or("");
+    let path = path.strip_prefix('/').unwrap_or(path).trim_end_matches('/');
+    if path.is_empty() {
         return Err(refuse(url, target, "empty repository path".to_string()));
     }
-    match (&parsed.form, target) {
-        (Form::Scp, Target::Ssh) | (Form::Https, Target::Https) => Ok(url.to_string()),
-        (Form::Scp, Target::Https) => Ok(to_https(parsed)),
-        (Form::Ssh, Target::Https) => {
-            check_port(url, target, parsed.port, DEFAULT_SSH_PORT, "SSH")?;
-            Ok(to_https(parsed))
+    let port = address.port();
+    let to_https = || format!("https://{}/{path}", host.host());
+    // The scp form, always with the `git` user.
+    let to_ssh = || format!("git@{}:{path}", host.host());
+    match (address.kind(), target) {
+        (Kind::Scp, Target::Ssh) | (Kind::Https, Target::Https) => Ok(url.to_string()),
+        // `[host:port]:path` is the one scp form with a port.
+        (Kind::Scp | Kind::Ssh, Target::Https) => {
+            check_port(url, target, port, DEFAULT_SSH_PORT, "SSH")?;
+            Ok(to_https())
         }
-        (Form::Https, Target::Ssh) => {
-            check_port(url, target, parsed.port, DEFAULT_HTTPS_PORT, "HTTPS")?;
-            Ok(to_ssh(parsed))
+        (Kind::Https, Target::Ssh) => {
+            check_port(url, target, port, DEFAULT_HTTPS_PORT, "HTTPS")?;
+            Ok(to_ssh())
         }
         // An `ssh://` URL on a nonstandard port cannot become the scp form
         // without silently losing the port, so it is left as written.
-        (Form::Ssh, Target::Ssh) => match parsed.port {
+        (Kind::Ssh, Target::Ssh) => match port {
             Some(port) if port != DEFAULT_SSH_PORT => Ok(url.to_string()),
-            _ => Ok(to_ssh(parsed)),
+            _ => Ok(to_ssh()),
         },
-        (Form::Other(other), _) => Err(refuse(
+        // Of the other forms only these two name a host.
+        (kind, _) => Err(refuse(
             url,
             target,
-            format!("unsupported URL scheme {other}"),
+            format!(
+                "unsupported URL scheme {}",
+                if *kind == Kind::Git { "git" } else { "http" }
+            ),
         )),
     }
 }
@@ -343,16 +294,6 @@ fn check_port(
     }
 }
 
-/// The https form of a parsed known-host URL.
-fn to_https(parsed: &Parsed) -> String {
-    format!("https://{}/{}", parsed.host, parsed.path)
-}
-
-/// The scp form of a parsed known-host URL, always with the `git` user.
-fn to_ssh(parsed: &Parsed) -> String {
-    format!("git@{}:{}", parsed.host, parsed.path)
-}
-
 /// Builds a refusal for one URL, with the fixed remedy sentence.
 fn refuse(url: &str, target: Target, reason: String) -> UrlSchemeRefusal {
     UrlSchemeRefusal {
@@ -366,6 +307,7 @@ fn refuse(url: &str, target: Target, reason: String) -> UrlSchemeRefusal {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::git::git_host;
     use Expect::{Refuse, Same, To};
 
     /// Every host both URL forms are derivable for.
@@ -385,7 +327,7 @@ mod tests {
     /// `HOST` standing in for each known host. Kept one row per line: it is the
     /// derivation table the module is specified by.
     #[rustfmt::skip]
-    const ROWS: [(&str, Expect, Expect); 16] = [
+    const ROWS: [(&str, Expect, Expect); 19] = [
         ("git@HOST:owner/repo.git",     To("https://HOST/owner/repo.git"),     Same),
         ("git@HOST:owner/repo",         To("https://HOST/owner/repo"),         Same),
         ("git@HOST:group/sub/repo.git", To("https://HOST/group/sub/repo.git"), Same),
@@ -402,6 +344,9 @@ mod tests {
         ("git@HOST:",                   Refuse("empty"),                       Refuse("empty")),
         ("https://HOST/",               Refuse("empty"),                       Refuse("empty")),
         ("https://HOST",                Refuse("empty"),                       Refuse("empty")),
+        ("https://HOST/o/r.git?x=1#y",  Same,                                  To("git@HOST:o/r.git")),
+        ("ssh://git@HOST/o/r.git#y",    To("https://HOST/o/r.git"),            To("git@HOST:o/r.git")),
+        ("https://HOST/?x",             Refuse("empty"),                       Refuse("empty")),
     ];
 
     /// Asserts one table cell.
@@ -655,5 +600,22 @@ mod tests {
                 assert_eq!(same_repository(&committed, &candidate), same, "{shown}");
             }
         }
+    }
+
+    #[test]
+    fn written_scheme_reads_addresses_as_git_does() {
+        for url in ["git+ssh://h/r", "ssh+git://h/r", "[::1]:r", "u@h:r"] {
+            assert_eq!(written_scheme(url), Some(UrlScheme::Ssh), "{url}");
+        }
+        for url in ["h::r", "  https://h/r", "-oProxyCommand=x:r"] {
+            assert_eq!(written_scheme(url), None, "{url}");
+        }
+    }
+
+    #[test]
+    fn an_scp_form_port_is_not_lost_in_the_https_form() {
+        let url = "[github.com:2222]:o/r";
+        let refusal = derive(url, UrlScheme::Https).expect_err("a refusal");
+        assert!(refusal.reason.contains("2222"), "{}", refusal.reason);
     }
 }

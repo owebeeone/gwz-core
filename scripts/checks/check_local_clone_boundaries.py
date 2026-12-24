@@ -70,6 +70,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_INVENTORY = Path(__file__).with_name("local_clone_inventory.json")
 FIRST_PARTY_PREFIX = "gwz-"
+# Crates of the gwz-crates repository count as third-party edges here.
+NEIGHBOUR_CRATES = ("gwz-git-url",)
 ROLES = ("contract", "pure", "implementation", "integration", "harness")
 CORE_LOCK = "Cargo.lock"
 
@@ -209,7 +211,7 @@ def package_from_manifest_only(manifest: Path, manifest_table: dict) -> Package:
 
 
 def is_first_party(name: str) -> bool:
-    return name.startswith(FIRST_PARTY_PREFIX)
+    return name.startswith(FIRST_PARTY_PREFIX) and name not in NEIGHBOUR_CRATES
 
 
 def check_package(

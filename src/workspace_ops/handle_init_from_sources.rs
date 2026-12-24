@@ -407,9 +407,8 @@ pub(crate) fn preflight_init_execution_targets_in(
 }
 
 pub(crate) fn repo_name_from_url(url: &str) -> String {
-    let trimmed = url.trim_end_matches(['/', '\\']);
-    let tail = trimmed.rsplit(['/', '\\', ':']).next().unwrap_or(trimmed);
-    tail.strip_suffix(".git").unwrap_or(tail).to_owned()
+    let address = gwz_git_url::parse(url, gwz_git_url::Platform::native());
+    address.repo_name().unwrap_or_default().to_owned()
 }
 
 pub(crate) fn invalid(message: impl Into<String>) -> ModelError {

@@ -45,6 +45,12 @@ if SPEC is None or SPEC.loader is None:
     raise RuntimeError("cannot load release script")
 release = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(release)
+GATE_SPEC = importlib.util.spec_from_file_location("gwz_core_crate_versions", CRATE_VERSIONS)
+if GATE_SPEC is None or GATE_SPEC.loader is None:
+    raise RuntimeError("cannot load the crate version gate")
+gate = importlib.util.module_from_spec(GATE_SPEC)
+sys.modules[GATE_SPEC.name] = gate
+GATE_SPEC.loader.exec_module(gate)
 
 
 def copy_manifests(destination: Path) -> Path:
@@ -63,7 +69,10 @@ def package_version(manifest: Path) -> str:
 
 
 def edge_versions(manifest: Path, kinds: tuple[str, ...]) -> list[str]:
-    """Every version a `gwz-*` edge of the given table kinds requires."""
+    """Every version a `gwz-*` edge of the given table kinds requires.
+
+    Neighbour crates are left out: the gate's list of them, on their own line.
+    """
     tables = tomllib.loads(manifest.read_text(encoding="utf-8"))
     candidates = [tables, *(value for value in tables.get("target", {}).values())]
     found: list[str] = []
@@ -75,7 +84,11 @@ def edge_versions(manifest: Path, kinds: tuple[str, ...]) -> list[str]:
             for key, value in entries.items():
                 spec = value if isinstance(value, dict) else {"version": value}
                 package = str(spec.get("package", key))
-                if package.startswith("gwz-") and "version" in spec:
+                if (
+                    package.startswith("gwz-")
+                    and package not in gate.NEIGHBOUR_CRATES
+                    and "version" in spec
+                ):
                     found.append(str(spec["version"]))
     return found
 

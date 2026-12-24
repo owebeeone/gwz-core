@@ -31,6 +31,12 @@ pub(crate) fn git_host_parses_scheme_scp_and_local_forms() {
     assert_eq!(git_host("/tmp/repo.git"), None);
     assert_eq!(git_host("file:///tmp/repo.git"), None);
     assert_eq!(git_host("./relative.git"), None);
-    assert_eq!(git_host("C:/work/repo.git"), None);
+    let drive = if cfg!(windows) { None } else { Some("c") };
+    assert_eq!(git_host("C:/work/repo.git").as_deref(), drive);
     assert_eq!(git_host(""), None);
+    // Rows whose answer changed with gwz-git-url.
+    assert_eq!(git_host("[::1]:r").as_deref(), Some("::1"));
+    assert_eq!(git_host("https://[::1]/r").as_deref(), Some("::1"));
+    assert_eq!(git_host("file://h.invalid/srv/r"), None);
+    assert_eq!(git_host("ftp://h.invalid/r"), None);
 }

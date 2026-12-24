@@ -97,7 +97,8 @@
         "gwz-repo-contract"
       ],
       "third_party": [
-        "git2"
+        "git2",
+        "gwz-git-url"
       ],
       "dev_first_party": [
         "gwz-repo-contract",
@@ -232,7 +233,9 @@
       "first_party": [
         "gwz-repo-contract"
       ],
-      "third_party": [],
+      "third_party": [
+        "gwz-git-url"
+      ],
       "dev_first_party": [
         "gwz-repo-contract"
       ],

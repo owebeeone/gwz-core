@@ -320,6 +320,7 @@ dependencies = [
  "gwz-family-model",
  "gwz-family-store",
  "gwz-family-store-contract",
+ "gwz-git-url",
  "gwz-history-check",
  "gwz-local-disposal",
  "gwz-local-import",
@@ -368,6 +369,10 @@ version = "0.0.11"
 dependencies = [
  "gwz-family-model",
 ]
+
+[[package]]
+name = "gwz-git-url"
+version = "0.1.0"
 
 [[package]]
 name = "gwz-history-check"
@@ -422,6 +427,7 @@ version = "0.0.11"
 name = "gwz-repo-factory"
 version = "0.0.11"
 dependencies = [
+ "gwz-git-url",
  "gwz-repo-contract",
 ]
 
@@ -430,6 +436,7 @@ name = "gwz-repo-inspect"
 version = "0.0.11"
 dependencies = [
  "git2",
+ "gwz-git-url",
  "gwz-repo-contract",
  "tempfile",
 ]

@@ -29,6 +29,7 @@
 //! An absolute value is always an escape: after copy it names the same
 //! absolute location, which by construction is not inside the destination.
 
+use gwz_git_url::{Kind, Platform, Problem, parse};
 use std::path::{Path, PathBuf};
 
 use gwz_repo_contract::LayoutHazard;
@@ -149,11 +150,15 @@ fn entry_hazards(
         let Some(url) = insteadof_subsection(name, &lower) else {
             return vec![unresolvable(&key, "the url subsection could not be read")];
         };
-        return match local_path_in_url(&url) {
+        let address = parse(&url, Platform::native());
+        if address.kind() == &Kind::Invalid(Problem::BadEncoding) {
+            return vec![unresolvable(&key, "the url path is not valid UTF-8")];
+        }
+        return match address.local_path() {
             None => Vec::new(),
             Some(path) => check(
                 &key,
-                &path,
+                path,
                 boundary,
                 &hook_bases(boundary, git_dir, work_dir),
             ),
@@ -245,23 +250,6 @@ fn insteadof_subsection(name: &str, lower: &str) -> Option<String> {
     name.get("url.".len()..end).map(str::to_owned)
 }
 
-/// The local filesystem path a remote URL names, if it names one at all. An
-/// `https://`, `ssh://` or `user@host:path` URL names no local path and cannot
-/// escape the destination.
-fn local_path_in_url(url: &str) -> Option<String> {
-    if let Some(rest) = url.strip_prefix("file://") {
-        return Some(rest.to_owned());
-    }
-    if url.starts_with('~')
-        || url.starts_with('/')
-        || url.starts_with("./")
-        || url.starts_with("../")
-    {
-        return Some(url.to_owned());
-    }
-    None
-}
-
 /// The working directories a hook may run in (design §4.0): the worktree root
 /// for ordinary hooks, and the Git directory for push-triggered hooks and for
 /// a bare repository.
@@ -342,21 +330,6 @@ mod tests {
     }
 
     #[test]
-    fn only_url_subsections_that_name_a_local_path_are_checked() {
-        assert_eq!(
-            local_path_in_url("file:///srv/mirror/"),
-            Some("/srv/mirror/".to_owned())
-        );
-        assert_eq!(local_path_in_url("../peer"), Some("../peer".to_owned()));
-        assert_eq!(
-            local_path_in_url("~/mirrors/"),
-            Some("~/mirrors/".to_owned())
-        );
-        assert_eq!(local_path_in_url("https://example.invalid/x"), None);
-        assert_eq!(local_path_in_url("git@example.invalid:x.git"), None);
-    }
-
-    #[test]
     fn config_keys_are_classified_case_insensitively() {
         assert_eq!(classify("core.hookspath"), Some(Role::HooksPath));
         assert_eq!(classify("core.worktree"), Some(Role::Worktree));
@@ -386,5 +359,25 @@ mod tests {
                 value: "~/hooks".to_owned()
             }]
         );
+    }
+
+    #[test]
+    fn only_url_subsections_that_name_a_local_path_are_checked() {
+        let boundary = Path::new("/w");
+        let hazards = |url: &str| {
+            let name = format!("url.{url}.insteadof");
+            entry_hazards(boundary, boundary, None, boundary, &name, None, 0)
+        };
+        for url in ["https://h.invalid/x", "git@h.invalid:", "in/side"] {
+            assert_eq!(hazards(url), [], "{url}");
+        }
+        for url in [
+            "file:///srv/mirror/",
+            "../peer",
+            "~/mirrors/",
+            "file:///%ff",
+        ] {
+            assert_eq!(hazards(url).len(), 1, "{url}");
+        }
     }
 }

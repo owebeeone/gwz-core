@@ -497,19 +497,25 @@ fn origin_urls_are_classified_by_their_shape() {
         "git@example.invalid:owner/x.git",
         "https://gianni@example.invalid/x.git", // a user without a secret
         "git://example.invalid/x.git",
+        "FILE:///srv/git/x.git", // not a scheme Git or gwz serves
+        "file:/srv/git/x.git",   // the scp form, to the host `file`
     ] {
         assert!(origin_is_kept(url), "{url} should have been kept");
     }
     for url in [
         "file:///srv/git/x.git",
-        "FILE:///srv/git/x.git",
+        "dir/a:b",
+        // Refused by gwz for its encoding, but plain Git follows it to a
+        // folder on this machine.
+        "file:///%ff",
+        "file:///srv/%E9quipe/r.git",
+        "ssh://gianni%3Atoken@example.invalid/x.git",
         "/srv/git/x.git",
         "./hub",
         "../gwz-dev-hub",
         "~/hub",
         "hub",
         "",
-        "C:\\git\\x",
         "https://gianni:token@example.invalid/x.git",
         "ssh://gianni:token@example.invalid/x.git",
         // A non-ASCII spelling must be classified, never panic on a byte
@@ -519,6 +525,9 @@ fn origin_urls_are_classified_by_their_shape() {
     ] {
         assert!(!origin_is_kept(url), "{url} should have been dropped");
     }
+    // A drive letter is a path only on Windows; elsewhere Git reads a host.
+    assert_eq!(origin_is_kept("C:\\git\\x"), !cfg!(windows));
+    assert_eq!(origin_is_kept("C://git/x"), !cfg!(windows));
 }
 
 // ---------------------------------------------------------------- failures

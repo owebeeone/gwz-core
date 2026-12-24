@@ -1,6 +1,7 @@
 //! One resolver for invocation and repository-local SSH identity selection.
 
 use crate::model::{ErrorCode, ModelError, ModelResult};
+use gwz_git_url::{Kind, Platform, Problem};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -192,12 +193,12 @@ fn resolve_remote(
     remote: Option<&str>,
     url: &str,
 ) -> ModelResult<Option<SelectedIdentity>> {
-    let scp = !url.contains("://")
-        && !Path::new(url).is_absolute()
-        && url
-            .split_once(':')
-            .is_some_and(|(host, _)| host.len() > 1 && !host.contains('/'));
-    if !url.starts_with("ssh://") && !scp {
+    let address = gwz_git_url::parse(url, Platform::native());
+    // A path that is not UTF-8 is refused, not handed to the ambient agent.
+    if let Kind::Invalid(problem @ Problem::BadEncoding) = address.kind() {
+        return Err(invalid(problem.to_string()));
+    }
+    if !matches!(address.kind(), Kind::Scp | Kind::Ssh) {
         if remote.is_some_and(|remote| backend.identities.remotes.contains_key(remote)) {
             return Err(invalid(
                 "a per-remote SSH identity override names a non-SSH destination; use --identity PATH, which non-SSH destinations ignore, or no override for that remote",
@@ -482,6 +483,24 @@ mod tests {
         selection
             .validate_remote_names(&["origin".into(), "origin".into()])
             .unwrap();
+    }
+
+    #[test]
+    fn a_per_remote_override_needs_an_ssh_destination() {
+        let mut backend = super::super::super::Git2Backend::default();
+        let missing = "/nonexistent/key".into();
+        backend.identities.remotes.insert("origin".into(), missing);
+        for (url, expected) in [
+            // SSH: the selected (missing) identity file is reached for.
+            ("git+ssh://h/r", "unavailable"),
+            ("u@h:r", "unavailable"),
+            ("https://h/r", "non-SSH"),
+            ("h::r", "non-SSH"),
+            ("ssh://h/%ff", "not UTF-8"),
+        ] {
+            let error = resolve_remote(&backend, None, Some("origin"), url).unwrap_err();
+            assert!(error.message.contains(expected), "{url}: {}", error.message);
+        }
     }
 }
 
