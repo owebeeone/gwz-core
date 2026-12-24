@@ -278,6 +278,33 @@ pub(crate) fn pull_result_response(
     }
 }
 
+/// The row of a repository the pull could not finish, with the state it was left in when
+/// that could be read.
+pub(crate) fn pull_failed_response(
+    member_id: &str,
+    member_path: &str,
+    target_kind: crate::TargetKind,
+    state: Option<crate::ResolvedMemberState>,
+    error: ModelError,
+) -> crate::MemberResponse {
+    crate::MemberResponse {
+        member_id: member_id.to_owned(),
+        member_path: member_path.to_owned(),
+        source_kind: crate::SourceKind::Git,
+        status: crate::MemberStatus::Failed,
+        error: Some(crate::GwzError::from(
+            &error.with_member(member_id, member_path),
+        )),
+        planned: None,
+        state,
+        git_status: None,
+        target_kind: Some(target_kind),
+        lock_match: None,
+        lock_difference_reasons: None,
+        url_resolution: None,
+    }
+}
+
 pub(crate) fn pull_aggregate_status(plans: &[PullHeadPlan]) -> crate::AggregateStatus {
     if plans
         .iter()
@@ -295,15 +322,12 @@ pub(crate) fn pull_response_aggregate(
     responses: &[crate::MemberResponse],
     root_changed: bool,
 ) -> crate::AggregateStatus {
-    if responses
-        .iter()
-        .any(|response| response.status == crate::MemberStatus::Conflicted)
-    {
+    let any = |status| responses.iter().any(|response| response.status == status);
+    if any(crate::MemberStatus::Conflicted) {
         crate::AggregateStatus::Conflicted
-    } else if responses
-        .iter()
-        .any(|response| response.status == crate::MemberStatus::Skipped)
-    {
+    } else if any(crate::MemberStatus::Failed) && !root_changed && !any(crate::MemberStatus::Ok) {
+        crate::AggregateStatus::Failed
+    } else if any(crate::MemberStatus::Failed) || any(crate::MemberStatus::Skipped) {
         crate::AggregateStatus::Partial
     } else if responses
         .iter()

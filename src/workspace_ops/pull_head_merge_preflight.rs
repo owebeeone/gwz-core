@@ -64,6 +64,19 @@ impl RootPullPlan {
         }
     }
 
+    /// Whether the root is on a new commit of its branch although applying the plan
+    /// failed: only what follows the update went wrong, so the pull can go on. A rebase
+    /// that stopped in a conflict has left the branch, and does not count.
+    pub(crate) fn landed<B: GitBackend>(&self, backend: &B, root: &Path) -> bool {
+        self.target().is_some_and(|target| {
+            backend.head(root).is_ok_and(|head| {
+                !head.is_detached
+                    && head.branch.as_deref() == Some(target.branch.as_str())
+                    && head.commit.as_deref() != Some(target.local_commit.as_str())
+            })
+        })
+    }
+
     /// The commit, or for a true merge the merged tree, that applying the plan checks out
     /// over the root worktree (and so can meet untracked files there). The lock-only
     /// repair merge changes nothing but the tracked lock, and reset has its own rule.
@@ -517,6 +530,8 @@ fn apply_root_pull_inner<B: GitBackend + GitPullUpdate>(
             true
         }
     };
+    // The root has moved (`RootPullPlan::landed`), so a failure here is the root's failed
+    // row, and the pull goes on with the lock it planned.
     let lock = rewrite
         .then(|| rewrite_root_lock_from_live_members(backend, root, &plan.fallback_lock))
         .transpose()?;

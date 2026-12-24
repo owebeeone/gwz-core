@@ -265,10 +265,23 @@ fn row19_an_ignored_entry_appearing_after_planning_refuses_and_is_kept() {
         fs::write(late, "precious\n").unwrap();
     });
 
-    let error = pull(&ws, SyncBehavior::FfOnly, true).unwrap_err();
+    let response = pull(&ws, SyncBehavior::FfOnly, true).unwrap().response;
 
-    assert_collision_refusal(&error, &["blocked.txt"]);
+    // The root moved before the member was looked at: a partial pull, not a refusal.
+    assert_eq!(
+        response.meta.aggregate_status,
+        crate::AggregateStatus::Partial
+    );
+    let error = response.members[0].error.as_ref().unwrap();
+    assert_eq!(error.code, crate::GwzErrorCode::DirtyMember);
+    assert!(error.message.contains("blocked.txt"), "{}", error.message);
+    assert!(
+        error.message.contains("move or delete"),
+        "{}",
+        error.message
+    );
     assert_eq!(fs::read_to_string(&log).unwrap(), "precious\n");
+    assert_eq!(head(&ws.root), ws.root_after);
     assert_eq!(
         head(&ws.member),
         ws.member_before,

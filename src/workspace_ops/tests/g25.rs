@@ -7,6 +7,8 @@ use crate::workspace_ops::pull_head_barrier::before_next_pull_barrier;
 
 use super::*;
 
+mod partial;
+
 struct DivergedMember {
     fixture: RemoteFixture,
     path: PathBuf,
@@ -378,7 +380,6 @@ fn up_to_date_member_is_rechecked_during_execution_with_member_context() {
         temp.path(),
         vec![("mem_app", "repos/app", fixture.remote_url(), &base)],
     );
-    let lock_before = fs::read(temp.path().join(crate::artifact::LOCK_PATH)).unwrap();
 
     let raced_path = member.clone();
     let raced_target = raced.clone();
@@ -386,24 +387,33 @@ fn up_to_date_member_is_rechecked_during_execution_with_member_context() {
         set_ref(&raced_path, "refs/heads/main", &raced_target);
     });
 
-    let error = handle_pull_head(
+    let response = handle_pull_head(
         &backend,
         temp.path(),
         merge_request_for(vec!["mem_app"]),
         "op_pull",
     )
-    .unwrap_err();
+    .unwrap();
 
-    assert_eq!(error.code, ErrorCode::MergeDrift);
+    assert_eq!(
+        response.response.meta.aggregate_status,
+        crate::AggregateStatus::Failed
+    );
+    let row = &response.response.members[0];
+    assert_eq!(row.status, crate::MemberStatus::Failed);
+    let error = row.error.as_ref().unwrap();
+    assert_eq!(error.code, crate::GwzErrorCode::MergeDrift);
     assert_eq!(error.member_id.as_deref(), Some("mem_app"));
     assert_eq!(error.member_path.as_deref(), Some("repos/app"));
     assert_eq!(
         backend.head(&member).unwrap().commit.as_deref(),
         Some(raced.as_str())
     );
+    // The lock records the commit the member is really on.
+    let lock = crate::artifact::read_lock(temp.path()).unwrap();
     assert_eq!(
-        fs::read(temp.path().join(crate::artifact::LOCK_PATH)).unwrap(),
-        lock_before
+        lock.members["mem_app"].commit.as_deref(),
+        Some(raced.as_str())
     );
     assert!(backend.merge_state(&member).unwrap().is_none());
 }

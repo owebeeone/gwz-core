@@ -6,15 +6,13 @@ use crate::model::{ErrorCode, ModelError, ModelResult};
 use crate::operation::{EventEmitter, EventSink, NullSink, OpenMergeCommand, OperationRequest};
 
 use super::super::pull_head_barrier::validate_pull_barrier;
-use super::super::pull_head_merge_preflight::{apply_root_pull, plan_root_pull};
-use super::super::pull_head_plan::{
-    PullHeadPlan, apply_pull_action, pull_aggregate_status, pull_response_aggregate,
-    pull_result_response,
-};
+use super::super::pull_head_merge_preflight::plan_root_pull;
+use super::super::pull_head_plan::{PullHeadPlan, pull_aggregate_status, pull_response_aggregate};
 use super::super::*;
+use super::integrate::integrate_pull;
 use super::member_preflight::pull_fetch_remote_name;
 use super::member_validation::pull_head_preflight;
-use super::root_lock::{pull_member_state, pull_root_remote_name};
+use super::root_lock::pull_root_remote_name;
 
 /// The row of a member the root update registers that is not materialized here.
 fn unmaterialized_response(
@@ -156,7 +154,7 @@ where
             .map(|plan| plan.manifest.clone())
             .unwrap_or_else(|| manifest_for_selection.clone());
         assert_workspace_id(&manifest, request.meta.workspace.as_ref())?;
-        let mut lock = root_plan
+        let lock = root_plan
             .as_ref()
             .map(|plan| plan.lock.clone())
             .unwrap_or_else(|| lock_for_selection.clone());
@@ -234,52 +232,18 @@ where
         )?;
         validate_pull_barrier(backend, &root, root_plan.as_ref(), &plans)?;
         // Every participant passed every check: from here on the pull mutates.
-        let mut root_changed = false;
-        let mut responses = Vec::with_capacity(plans.len() + unmaterialized.len());
-        if let Some(plan) = &root_plan {
-            let (changed, rewritten) = apply_root_pull(backend, &root, plan)?;
-            root_changed = changed;
-            if let Some(rewritten) = rewritten {
-                lock = rewritten;
-            }
-        }
-        // Only now repair a marker git left stale: staged before the root update, the
-        // repaired marker would be a tracked change that update refuses.
-        assert_conf_unmodified_for(
+        let integrated = integrate_pull(
             backend,
             &root,
-            OpenMergeCommand::Pull,
+            &manifest,
+            lock,
+            root_plan.as_ref(),
+            &plans,
             reconcile_authority(_guard.as_ref(), dry_run),
-        )?;
-        responses.extend(unmaterialized);
-        for plan in plans {
-            let member_root = root.join(&plan.state.path);
-            let conflicts = apply_pull_action(backend, &member_root, &plan)
-                .map_err(|error| error.with_member(&plan.member_id, &plan.state.path))?;
-            let member = manifest
-                .members
-                .iter()
-                .find(|member| member.id == plan.member_id)
-                .ok_or_else(|| ModelError::new(ErrorCode::MemberNotFound, "member not found"))?;
-            let state = if backend.is_repository(&member_root)? {
-                let head = backend.head(&member_root)?;
-                let status = backend.status(&member_root)?;
-                pull_member_state(member, &head, &status, lock.members.get(&plan.member_id))
-            } else {
-                plan.state.clone()
-            };
-            lock.members.insert(plan.member_id.clone(), state.clone());
-            responses.push(pull_result_response(
-                member,
-                &state,
-                &plan.action,
-                &conflicts,
-            ));
-        }
-        // CAPABILITY-FREE EXCEPTION, §10 rows `:278`/`:279`: `gwz pull` is under the mutation guard, so all three lock writers and both boundary writers here stay raw permanently (2026-09-02, GwzM5-8R2E-CapabilityFreeAmendment.md §3).
-        artifact::write_lock(&root, &lock)?;
-        sync_workspace_boundary(backend, &root, &manifest, &lock)?;
+            unmaterialized,
+        );
         emitter.operation_finished();
+        let (responses, root_changed) = integrated?;
 
         Ok(crate::PullHeadResponse {
             response: response_envelope(

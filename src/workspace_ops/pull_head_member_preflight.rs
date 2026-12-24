@@ -1,4 +1,5 @@
 pub(crate) mod handle;
+mod integrate;
 pub(crate) mod member_preflight;
 pub(crate) mod member_validation;
 pub(crate) mod root_lock;
