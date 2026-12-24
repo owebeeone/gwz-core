@@ -2,11 +2,13 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use crate::artifact;
-use crate::git::{GitBackend, MergeAuthorityBackend};
+use crate::git::{GitBackend, GitPreparedPush, MergeAuthorityBackend};
 use crate::model::{ErrorCode, ModelError, ModelResult};
 use crate::operation::{OpenMergeCommand, OperationRequest};
 
 use super::*;
+
+mod fan_out;
 
 /// Manage git tags across the workspace — the multi-repo `git tag` (GWZTagPlan). Tags are real
 /// git refs (`refs/tags/<name>`) fanned out to the selected members + the root, mirroring how
@@ -19,7 +21,7 @@ pub fn handle_tag<B>(
     operation_id: impl Into<String>,
 ) -> ModelResult<crate::TagResponse>
 where
-    B: GitBackend + MergeAuthorityBackend,
+    B: GitBackend + MergeAuthorityBackend + Sync,
 {
     let services = crate::operation_context::OperationServices::for_merge(backend);
     handle_tag_with_services(&services, backend, start, request, operation_id)
@@ -37,7 +39,7 @@ pub fn handle_tag_with_services<B>(
     operation_id: impl Into<String>,
 ) -> ModelResult<crate::TagResponse>
 where
-    B: GitBackend + MergeAuthorityBackend,
+    B: GitBackend + MergeAuthorityBackend + Sync,
 {
     handle_tag_in(services, backend, start, request, operation_id)
 }
@@ -53,7 +55,7 @@ pub(crate) fn handle_tag_in<B>(
     operation_id: impl Into<String>,
 ) -> ModelResult<crate::TagResponse>
 where
-    B: GitBackend,
+    B: GitBackend + Sync,
 {
     let start = invocation_start(start, &request.meta)?;
     let context = OperationRequest::Tag(request.clone()).context(operation_id.into())?;
@@ -158,25 +160,35 @@ where
                 }
             }
             if !dry_run {
+                let mut targets = Vec::new();
                 for repo in &repos {
-                    if backend.is_repository(repo)? {
-                        if request.op == crate::TagOp::Push {
-                            if let Some(index) =
-                                push_plans.iter().position(|(path, _)| path == repo)
-                            {
-                                let plan = &prepared_pushes[index];
-                                backend.ls_remote_url(repo, &plan.url, &plan.remote, Some(repo))?;
-                            }
-                        } else {
-                            super::publication::preflight_remote(
-                                backend,
-                                repo,
-                                remote,
-                                request.op == crate::TagOp::Delete,
-                            )?;
+                    if !backend.is_repository(repo)? {
+                        continue;
+                    }
+                    if request.op == crate::TagOp::Push {
+                        if let Some(index) = push_plans.iter().position(|(path, _)| path == repo) {
+                            let plan = &prepared_pushes[index];
+                            targets.push(fan_out::Target {
+                                path: repo.clone(),
+                                host: crate::git::git_host(&plan.url),
+                                work: Some(plan),
+                            });
                         }
+                    } else {
+                        targets.push(fan_out::Target::named(backend, repo, remote, None));
                     }
                 }
+                fan_out::each(&request, &root, targets, |repo, plan| match plan {
+                    Some(plan) => backend
+                        .ls_remote_url(repo, &plan.url, &plan.remote, Some(repo))
+                        .map(|_| ()),
+                    None => super::publication::preflight_remote(
+                        backend,
+                        repo,
+                        remote,
+                        request.op == crate::TagOp::Delete,
+                    ),
+                })?;
                 for (repo, refspec) in &push_plans {
                     if repo == &root {
                         super::publication::preflight_dependencies(
@@ -265,17 +277,19 @@ where
             crate::TagOp::List => match request.remote.as_deref() {
                 // Remote list: ls-remote each member and keep the tag refs.
                 Some(remote) => {
-                    let mut counts: BTreeMap<String, i64> = BTreeMap::new();
+                    let mut targets = Vec::new();
                     for member_root in &member_roots {
-                        if !backend.is_repository(member_root)? {
-                            continue;
+                        if backend.is_repository(member_root)? {
+                            targets.push(fan_out::Target::named(backend, member_root, remote, ()));
                         }
-                        for advertised in
-                            backend.ls_remote(member_root, remote).map_err(tag_error)?
-                        {
-                            if let Some(name) = remote_tag_name(&advertised.name) {
-                                *counts.entry(name).or_insert(0) += 1;
-                            }
+                    }
+                    let advertised = fan_out::each(&request, &root, targets, |repo, _| {
+                        backend.ls_remote(repo, remote).map_err(tag_error)
+                    })?;
+                    let mut counts: BTreeMap<String, i64> = BTreeMap::new();
+                    for advertised in advertised.iter().flatten() {
+                        if let Some(name) = remote_tag_name(&advertised.name) {
+                            *counts.entry(name).or_insert(0) += 1;
                         }
                     }
                     Ok(list_response(context, counts))
@@ -302,24 +316,43 @@ where
                 }
                 // Capture every tag object before the first transfer. Root checks below
                 // inspect that captured object even if a local tag moves meanwhile.
-                for ((member_root, refspec), plan) in push_plans.into_iter().zip(prepared_pushes) {
-                    if member_root == root {
-                        super::publication::checked_root_request(
-                            backend,
-                            &root,
-                            &crate::PushRequest {
-                                meta: request.meta.clone(),
-                                remote: Some(remote.into()),
-                                refspec: Some(refspec),
-                                remote_check: None,
-                            },
-                            &BTreeMap::new(),
-                            &super::publication::ReadPreflight::default(),
-                        )?;
+                // Members go together, each one's tags in turn. The root goes after
+                // them, and only if every member was published.
+                let mut members: Vec<fan_out::Target<Vec<GitPreparedPush>>> = Vec::new();
+                let mut root_pushes = Vec::new();
+                for ((repo, refspec), plan) in push_plans.into_iter().zip(prepared_pushes) {
+                    if repo == root {
+                        root_pushes.push((refspec, plan));
+                    } else if let Some(last) = members.last_mut().filter(|last| last.path == repo) {
+                        last.work.push(plan);
+                    } else {
+                        members.push(fan_out::Target {
+                            path: repo,
+                            host: crate::git::git_host(&plan.url),
+                            work: vec![plan],
+                        });
                     }
-                    backend
-                        .push_prepared(&member_root, &plan)
-                        .map_err(tag_error)?;
+                }
+                fan_out::each(&request, &root, members, |repo, plans| {
+                    for plan in &plans {
+                        backend.push_prepared(repo, plan).map_err(tag_error)?;
+                    }
+                    Ok(())
+                })?;
+                for (refspec, plan) in root_pushes {
+                    super::publication::checked_root_request(
+                        backend,
+                        &root,
+                        &crate::PushRequest {
+                            meta: request.meta.clone(),
+                            remote: Some(remote.into()),
+                            refspec: Some(refspec),
+                            remote_check: None,
+                        },
+                        &BTreeMap::new(),
+                        &super::publication::ReadPreflight::default(),
+                    )?;
+                    backend.push_prepared(&root, &plan).map_err(tag_error)?;
                 }
                 ok_envelope(context)
             }
@@ -329,11 +362,18 @@ where
                 if dry_run {
                     return ok_envelope(context);
                 }
+                let mut targets = Vec::new();
                 for member_root in &member_roots {
                     if backend.is_repository(member_root)? {
-                        backend.tag_fetch(member_root, remote).map_err(tag_error)?;
+                        targets.push(fan_out::Target::named(backend, member_root, remote, ()));
                     }
                 }
+                fan_out::each(&request, &root, targets, |repo, _| {
+                    backend
+                        .tag_fetch(repo, remote)
+                        .map(|_| ())
+                        .map_err(tag_error)
+                })?;
                 ok_envelope(context)
             }
         }

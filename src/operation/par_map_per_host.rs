@@ -1,41 +1,23 @@
-use std::collections::HashMap;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::collections::{HashMap, VecDeque};
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::{Condvar, Mutex};
 
-/// A counting semaphore over a fixed permit budget; used as the global ceiling.
-pub(crate) struct Semaphore {
-    pub(crate) permits: Mutex<usize>,
-    pub(crate) available: Condvar,
-}
-
-impl Semaphore {
-    pub(crate) fn new(permits: usize) -> Self {
-        Self {
-            permits: Mutex::new(permits.max(1)),
-            available: Condvar::new(),
-        }
-    }
-
-    pub(crate) fn acquire(&self) {
-        let mut permits = self.permits.lock().expect("semaphore poisoned");
-        while *permits == 0 {
-            permits = self.available.wait(permits).expect("semaphore poisoned");
-        }
-        *permits -= 1;
-    }
-
-    pub(crate) fn release(&self) {
-        *self.permits.lock().expect("semaphore poisoned") += 1;
-        self.available.notify_one();
-    }
+/// The unclaimed items of one host (or of the hostless items), in input order,
+/// with the number running and the most that may run.
+struct Group {
+    waiting: VecDeque<usize>,
+    active: usize,
+    limit: usize,
 }
 
 /// Applies `f` to each item across scoped worker threads, bounding concurrency
 /// both globally (`global_limit`, the `--jobs` ceiling) and per host
 /// (`per_host_limit`). Items are keyed by `host_of`; `None` means no parseable
 /// host (local) and is bounded only by the global ceiling. Different hosts run
-/// concurrently, and results preserve input order. `f` runs on workers, so
-/// anything it borrows (sink, backend, workspace root) must be `Sync`.
+/// concurrently, and results preserve input order. At most `global_limit`
+/// threads are started. A panic in `f` gives back its slot, lets the other
+/// items run, and then reaches the caller. `f` runs on workers, so anything it
+/// borrows (sink, backend, workspace root) must be `Sync`.
 pub fn par_map_per_host<T, R, K, F>(
     items: Vec<T>,
     global_limit: usize,
@@ -50,61 +32,64 @@ where
     F: Fn(T) -> R + Sync,
 {
     let count = items.len();
-    if count == 0 {
-        return Vec::new();
-    }
-    // Group input indices by host (None = local).
-    let mut groups: HashMap<Option<String>, Vec<usize>> = HashMap::new();
+    let workers = count.min(global_limit.max(1));
+    let mut grouped: HashMap<Option<String>, VecDeque<usize>> = HashMap::new();
     for (index, item) in items.iter().enumerate() {
-        groups.entry(host_of(item)).or_default().push(index);
+        grouped.entry(host_of(item)).or_default().push_back(index);
     }
-    let group_list: Vec<(Option<String>, Vec<usize>)> = groups.into_iter().collect();
-    let cursors: Vec<AtomicUsize> = (0..group_list.len()).map(|_| AtomicUsize::new(0)).collect();
+    let groups: Mutex<Vec<Group>> = Mutex::new(
+        grouped
+            .into_iter()
+            .map(|(host, waiting)| Group {
+                waiting,
+                active: 0,
+                // Local items are bounded only by the global ceiling.
+                limit: if host.is_some() {
+                    per_host_limit.max(1)
+                } else {
+                    workers
+                },
+            })
+            .collect(),
+    );
+    let freed = Condvar::new();
     let slots: Vec<Mutex<Option<T>>> = items
         .into_iter()
         .map(|item| Mutex::new(Some(item)))
         .collect();
     let results: Vec<Mutex<Option<R>>> = (0..count).map(|_| Mutex::new(None)).collect();
-    let global = Semaphore::new(global_limit);
-    let f = &f;
+    let crash = Mutex::new(None);
 
     std::thread::scope(|scope| {
-        for (group_index, (host, indices)) in group_list.iter().enumerate() {
-            // A hosted group runs at most `per_host_limit` at once; local items
-            // are bounded only by the global ceiling.
-            let group_limit = if host.is_some() {
-                per_host_limit.max(1)
-            } else {
-                global_limit.max(1)
-            };
-            for _ in 0..group_limit.min(indices.len()) {
-                let cursor = &cursors[group_index];
-                let indices = indices.as_slice();
-                let slots = &slots;
-                let results = &results;
-                let global = &global;
-                scope.spawn(move || {
-                    loop {
-                        let position = cursor.fetch_add(1, Ordering::Relaxed);
-                        if position >= indices.len() {
-                            break;
+        for _ in 0..workers {
+            scope.spawn(|| {
+                while let Some((group, index)) = claim(&groups, &freed) {
+                    let item = slots[index]
+                        .lock()
+                        .expect("par_map slot poisoned")
+                        .take()
+                        .expect("each item is taken once");
+                    match catch_unwind(AssertUnwindSafe(|| f(item))) {
+                        Ok(result) => {
+                            *results[index].lock().expect("par_map result poisoned") = Some(result);
                         }
-                        let index = indices[position];
-                        let item = slots[index]
-                            .lock()
-                            .expect("par_map slot poisoned")
-                            .take()
-                            .expect("each item is taken once");
-                        global.acquire();
-                        let result = f(item);
-                        global.release();
-                        *results[index].lock().expect("par_map result poisoned") = Some(result);
+                        Err(panic) => {
+                            crash
+                                .lock()
+                                .expect("par_map panic poisoned")
+                                .get_or_insert(panic);
+                        }
                     }
-                });
-            }
+                    groups.lock().expect("par_map queue poisoned")[group].active -= 1;
+                    freed.notify_all();
+                }
+            });
         }
     });
 
+    if let Some(panic) = crash.into_inner().expect("par_map panic poisoned") {
+        resume_unwind(panic);
+    }
     results
         .into_iter()
         .map(|cell| {
@@ -113,4 +98,33 @@ where
                 .expect("every index produces a result")
         })
         .collect()
+}
+
+/// Take the earliest waiting item whose host has a free slot, waiting for one if
+/// every such host is full. `None` once nothing is waiting.
+fn claim(groups: &Mutex<Vec<Group>>, freed: &Condvar) -> Option<(usize, usize)> {
+    let mut queue = groups.lock().expect("par_map queue poisoned");
+    loop {
+        if queue.iter().all(|group| group.waiting.is_empty()) {
+            return None;
+        }
+        let ready = queue
+            .iter()
+            .enumerate()
+            .filter(|(_, group)| group.active < group.limit)
+            .filter_map(|(at, group)| group.waiting.front().map(|&index| (index, at)))
+            .min();
+        if let Some((index, at)) = ready {
+            queue[at].waiting.pop_front();
+            queue[at].active += 1;
+            return Some((at, index));
+        }
+        queue = freed.wait(queue).expect("par_map queue poisoned");
+    }
+}
+
+cfg_if::cfg_if! {
+    if #[cfg(test)] {
+        mod tests;
+    }
 }

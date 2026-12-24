@@ -31,6 +31,12 @@ mod g27;
 mod g28;
 mod g29;
 
+cfg_if::cfg_if! {
+    if #[cfg(unix)] {
+        mod g30;
+    }
+}
+
 pub(crate) use g00::*;
 pub(crate) use g01::*;
 pub(crate) use g02::*;
