@@ -493,8 +493,14 @@ mod timeout_tests {
         // Backend construction must finish the one-time startup configuration
         // before a worker can observe libgit2's process-wide timeout values.
         unsafe {
-            assert!(git2::opts::get_server_connect_timeout_in_milliseconds().unwrap() > 0);
-            assert!(git2::opts::get_server_timeout_in_milliseconds().unwrap() > 0);
+            assert_eq!(
+                git2::opts::get_server_connect_timeout_in_milliseconds().unwrap(),
+                9000
+            );
+            assert_eq!(
+                git2::opts::get_server_timeout_in_milliseconds().unwrap(),
+                9000
+            );
         }
     }
 }

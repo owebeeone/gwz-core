@@ -49,6 +49,7 @@ use gwz_repo_contract::{
     ProtectedRoots, ReadError, ReadLimits, RepoInspector, RepositoryInfo, WorkObservation,
 };
 
+mod config_error;
 mod config_scan;
 mod environment;
 mod history;
@@ -64,6 +65,7 @@ mod fixtures;
 #[cfg(test)]
 mod tests;
 
+pub use config_error::safe_git_message;
 pub use environment::Environment;
 
 /// Inspects repositories on the local filesystem.
@@ -237,7 +239,11 @@ impl LocalObjectReader {
                 std::iter::empty::<&std::ffi::OsStr>(),
             )
             .map_err(|error| ReadError::ReadFailed {
-                detail: format!("{}: {}", self.git_dir.display(), error.message()),
+                detail: format!(
+                    "{}: {}",
+                    self.git_dir.display(),
+                    crate::safe_git_message(&error, Some(&self.git_dir))
+                ),
             })?;
             *slot = Some(repository);
         }

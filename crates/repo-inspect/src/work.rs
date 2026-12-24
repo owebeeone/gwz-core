@@ -62,7 +62,11 @@ pub(crate) fn open(repository: &RepositoryInfo) -> Result<Repository, UnknownRea
     .map_err(|error| {
         UnknownReason::new(
             UnknownKind::Unreadable,
-            format!("{}: {}", repository.git_dir.display(), error.message()),
+            format!(
+                "{}: {}",
+                repository.git_dir.display(),
+                crate::safe_git_message(&error, Some(&repository.git_dir))
+            ),
         )
     })
 }

@@ -29,7 +29,14 @@ which is useful for tests or hosts that want credential prompts to fail fast.
 `git::set_server_timeout_ms(ms)` sets libgit2's process-wide SSH/network server
 timeout. Call it once at process startup before network operations or worker
 threads begin. A positive value prevents stalled SSH handshakes from hanging
-forever; `0` disables the timeout.
+forever; `0` disables the timeout. Without the call the timeout is 9 seconds
+(`git::DEFAULT_SERVER_TIMEOUT_MS`).
+
+A configured credential helper is asked once per connection attempt. A refused
+answer ends the attempt.
+
+On Windows, `SSH_AUTH_SOCK` must be unset or a local pipe (`\\.\pipe\<name>`)
+unless Pageant is running.
 
 ## Credentials
 

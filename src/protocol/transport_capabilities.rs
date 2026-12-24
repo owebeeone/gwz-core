@@ -64,12 +64,15 @@ mod tests {
             server_timeout_ms: milliseconds,
             schema_version: "gwz.protocol/v0".into(),
         };
+        let default = i64::from(crate::git::DEFAULT_SERVER_TIMEOUT_MS);
         assert_eq!(
-            configure_runtime(request(3000)).unwrap().server_timeout_ms,
-            3000
+            configure_runtime(request(default))
+                .unwrap()
+                .server_timeout_ms,
+            default
         );
         assert_eq!(
-            configure_runtime(request(3001)).unwrap_err().code,
+            configure_runtime(request(default + 1)).unwrap_err().code,
             ErrorCode::UnsupportedOperation
         );
         assert_eq!(

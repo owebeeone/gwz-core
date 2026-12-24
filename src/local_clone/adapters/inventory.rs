@@ -222,14 +222,18 @@ fn branches_and_remotes(info: &RepositoryInfo) -> Result<(Vec<String>, Vec<Strin
         git2::RepositoryOpenFlags::NO_SEARCH | git2::RepositoryOpenFlags::NO_DOTGIT,
         std::iter::empty::<&std::ffi::OsStr>(),
     )
-    .map_err(|error| error.message().to_owned())?;
+    .map_err(|error| gwz_repo_inspect::safe_git_message(&error, Some(&info.git_dir)))?;
     let mut branches = Vec::new();
     for branch in repository
         .branches(Some(git2::BranchType::Local))
-        .map_err(|error| error.message().to_owned())?
+        .map_err(|error| gwz_repo_inspect::safe_git_message(&error, Some(&info.git_dir)))?
     {
-        let (branch, _) = branch.map_err(|error| error.message().to_owned())?;
-        if let Some(name) = branch.name().map_err(|error| error.message().to_owned())? {
+        let (branch, _) = branch
+            .map_err(|error| gwz_repo_inspect::safe_git_message(&error, Some(&info.git_dir)))?;
+        if let Some(name) = branch
+            .name()
+            .map_err(|error| gwz_repo_inspect::safe_git_message(&error, Some(&info.git_dir)))?
+        {
             branches.push(name.to_owned());
         }
     }
@@ -237,10 +241,12 @@ fn branches_and_remotes(info: &RepositoryInfo) -> Result<(Vec<String>, Vec<Strin
     let mut remotes: Vec<String> = Vec::new();
     for remote in repository
         .remotes()
-        .map_err(|error| error.message().to_owned())?
+        .map_err(|error| gwz_repo_inspect::safe_git_message(&error, Some(&info.git_dir)))?
         .iter()
     {
-        if let Some(name) = remote.map_err(|error| error.message().to_owned())? {
+        if let Some(name) = remote
+            .map_err(|error| gwz_repo_inspect::safe_git_message(&error, Some(&info.git_dir)))?
+        {
             remotes.push(name.to_owned());
         }
     }

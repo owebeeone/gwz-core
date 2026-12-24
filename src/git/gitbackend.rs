@@ -55,7 +55,9 @@ pub(crate) use transport_support::identity::has_options as has_transport_options
 pub(crate) use transport_support::identity::{
     resolve_path as resolve_ssh_identity_path, validate_file as validate_ssh_identity_file,
 };
-pub use transport_support::{configure_server_timeout_ms, set_server_timeout_ms};
+pub use transport_support::{
+    DEFAULT_SERVER_TIMEOUT_MS, configure_server_timeout_ms, set_server_timeout_ms,
+};
 pub use types::*;
 
 pub(crate) use repository_support::open_repo;

@@ -67,7 +67,7 @@ pub(crate) fn inspect_layout(
         Err(error) => {
             return Err(LayoutError::ReadFailed {
                 path: path.to_path_buf(),
-                detail: error.message().to_owned(),
+                detail: crate::safe_git_message(&error, Some(path)),
             });
         }
     };
@@ -278,7 +278,7 @@ fn real_or_read_failed(path: &Path, candidate: &Path) -> Result<PathBuf, LayoutE
 fn read_failed(path: &Path, error: &git2::Error) -> LayoutError {
     LayoutError::ReadFailed {
         path: path.to_path_buf(),
-        detail: error.message().to_owned(),
+        detail: crate::safe_git_message(error, Some(path)),
     }
 }
 

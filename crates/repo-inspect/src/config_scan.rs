@@ -72,7 +72,11 @@ fn scan_file(
         Err(error) => {
             hazards.push(LayoutHazard::UnresolvableConfig {
                 key: "config".to_owned(),
-                detail: format!("{}: {}", file.display(), error.message()),
+                detail: format!(
+                    "{}: {}",
+                    file.display(),
+                    crate::safe_git_message(&error, Some(file))
+                ),
             });
             return;
         }
@@ -82,7 +86,11 @@ fn scan_file(
         Err(error) => {
             hazards.push(LayoutHazard::UnresolvableConfig {
                 key: "config".to_owned(),
-                detail: format!("{}: {}", file.display(), error.message()),
+                detail: format!(
+                    "{}: {}",
+                    file.display(),
+                    crate::safe_git_message(&error, Some(file))
+                ),
             });
             return;
         }
@@ -99,7 +107,11 @@ fn scan_file(
     if let Err(error) = iterated {
         hazards.push(LayoutHazard::UnresolvableConfig {
             key: "config".to_owned(),
-            detail: format!("{}: {}", file.display(), error.message()),
+            detail: format!(
+                "{}: {}",
+                file.display(),
+                crate::safe_git_message(&error, Some(file))
+            ),
         });
         return;
     }

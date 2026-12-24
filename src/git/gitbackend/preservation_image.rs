@@ -662,7 +662,7 @@ pub(super) fn preimage_error(detail: impl Into<String>) -> ModelError {
 }
 
 fn preservation_git_error(error: git2::Error) -> ModelError {
-    ModelError::new(ErrorCode::GitCommandFailed, error.message())
+    crate::git::git_error(error)
 }
 
 #[cfg(test)]

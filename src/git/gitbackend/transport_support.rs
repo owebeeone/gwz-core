@@ -3,6 +3,16 @@ use super::*;
 
 pub(crate) mod identity;
 
+cfg_if::cfg_if! {
+    if #[cfg(any(windows, test))] {
+        mod agent_sock;
+    }
+}
+
+/// The SSH and network stall limit when the caller configures none. A sign-in
+/// at a large host can take several seconds.
+pub const DEFAULT_SERVER_TIMEOUT_MS: i32 = 9000;
+
 #[derive(Default)]
 struct TimeoutState {
     milliseconds: Option<i32>,
@@ -18,8 +28,9 @@ pub(super) fn ensure_server_timeout() {
         .lock()
         .unwrap_or_else(|error| error.into_inner());
     if state.milliseconds.is_none() {
-        apply_server_timeout(3000).expect("native transport timeout initialization failed");
-        state.milliseconds = Some(3000);
+        apply_server_timeout(DEFAULT_SERVER_TIMEOUT_MS)
+            .expect("native transport timeout initialization failed");
+        state.milliseconds = Some(DEFAULT_SERVER_TIMEOUT_MS);
     }
     state.frozen = true;
 }
@@ -137,6 +148,13 @@ pub(crate) fn remote_push_options(
     options
 }
 
+/// The kind of a credential. libgit2's C enum is signed on Windows and unsigned
+/// on Unix.
+#[allow(clippy::unnecessary_cast)]
+fn credential_kind(credential: &git2::Cred) -> git2::CredentialType {
+    git2::CredentialType::from_bits_truncate(credential.credtype() as u32)
+}
+
 pub(crate) fn remote_callbacks<'a>(
     credential_helpers: CredentialHelperPolicy,
     identity: Option<identity::SelectedIdentity>,
@@ -146,12 +164,27 @@ pub(crate) fn remote_callbacks<'a>(
     // libgit2 re-invokes this after each auth rejection; track SSH attempts so we offer
     // the agent once and then fail, instead of re-offering a dead credential forever.
     let mut ssh_attempts = 0u32;
+    // A helper is asked once per attempt: libgit2 calls again when the server
+    // refuses the answer, and the same helper would only give it again.
+    let mut helpers = credential_helpers;
+    let mut helper_answered = false;
     callbacks.credentials(move |url, username_from_url, allowed_types| {
         if ssh_attempts != 0
             && allowed_types.is_ssh_key()
             && let Some(attempt) = &attempt
         {
             attempt.rejected();
+        }
+        if helper_answered && allowed_types.is_user_pass_plaintext() {
+            if let Some(attempt) = &attempt {
+                attempt.rejected();
+            }
+            return Err(git2::Error::new(
+                git2::ErrorCode::Auth,
+                git2::ErrorClass::Callback,
+                "the server refused the credential from the Git credential helper; check the \
+                 stored credential and the account's access",
+            ));
         }
         let credential = if let Some(identity) = &identity {
             explicit_credential(
@@ -161,18 +194,23 @@ pub(crate) fn remote_callbacks<'a>(
                 &mut ssh_attempts,
             )
         } else {
-            remote_credential(
+            let credential = remote_credential(
                 url,
                 username_from_url,
                 allowed_types,
-                credential_helpers,
+                helpers,
                 &mut ssh_attempts,
-            )
+            );
+            if allowed_types.is_user_pass_plaintext() {
+                helpers = CredentialHelperPolicy::Disabled;
+                helper_answered = credential
+                    .as_ref()
+                    .is_ok_and(|value| credential_kind(value).is_user_pass_plaintext());
+            }
+            credential
         };
         if let (Some(attempt), Ok(credential)) = (&attempt, &credential) {
-            // libgit2's C enum is signed on Windows and unsigned on Unix.
-            #[allow(clippy::unnecessary_cast)]
-            let kind = git2::CredentialType::from_bits_truncate(credential.credtype() as u32);
+            let kind = credential_kind(credential);
             if !kind.is_username() {
                 let method = if identity.is_some() {
                     crate::TransportCredentialMethod::File
@@ -239,6 +277,17 @@ pub(crate) fn remote_credential(
                 "SSH key authentication failed (no usable identity in the ssh-agent); \
                  run `ssh-add` or check your SSH setup",
             ));
+        }
+        cfg_if::cfg_if! {
+            if #[cfg(windows)] {
+                if let Some(refusal) = agent_sock::current_refusal() {
+                    return Err(git2::Error::new(
+                        git2::ErrorCode::Auth,
+                        git2::ErrorClass::Callback,
+                        refusal,
+                    ));
+                }
+            }
         }
         return git2::Cred::ssh_key_from_agent(username);
     }

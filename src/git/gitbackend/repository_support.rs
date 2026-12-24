@@ -1,7 +1,7 @@
 use super::*;
 
 pub(crate) fn open_repo(path: &Path) -> ModelResult<git2::Repository> {
-    git2::Repository::open(path).map_err(git_error)
+    git2::Repository::open(path).map_err(|error| crate::git::git_error_at(path, error))
 }
 
 pub(crate) fn branch_ref_name(branch: &str) -> String {

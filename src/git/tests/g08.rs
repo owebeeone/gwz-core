@@ -141,6 +141,16 @@ fn ssh_credential_callback_gives_up_after_one_agent_attempt() {
 #[test]
 fn ssh_clone_times_out_instead_of_hanging() {
     use std::io::Read;
+
+    // The stall limit is process-wide, so a short one needs its own process.
+    if !child::in_child(
+        "git::tests::g08::ssh_clone_times_out_instead_of_hanging",
+        &[],
+    ) {
+        return;
+    }
+    crate::git::configure_server_timeout_ms(500).unwrap();
+    let temp = TempDir::new("ssh-timeout");
     use std::net::TcpListener;
     use std::time::{Duration, Instant};
 
@@ -156,9 +166,6 @@ fn ssh_clone_times_out_instead_of_hanging() {
         }
     });
 
-    // Exercise the bounded native default without mutating process globals
-    // while other tests may have active transports.
-    let temp = TempDir::new("ssh-timeout");
     let url = format!("ssh://git@127.0.0.1:{port}/x.git");
     let start = Instant::now();
     let result = Git2Backend::new().clone_repo(&url, &temp.path().join("clone"));

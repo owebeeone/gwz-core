@@ -8,7 +8,7 @@ pub(super) fn is_repository(_backend: &Git2Backend, path: &Path) -> ModelResult<
     match git2::Repository::open(path) {
         Ok(_) => Ok(true),
         Err(err) if err.code() == git2::ErrorCode::NotFound => Ok(false),
-        Err(err) => Err(git_error(err)),
+        Err(err) => Err(crate::git::git_error_at(path, err)),
     }
 }
 

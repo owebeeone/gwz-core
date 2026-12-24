@@ -452,7 +452,10 @@ fn open_history(
                 pathspecs,
                 CommitLogDegradationKind::RepositoryUnreadable,
                 None,
-                format!("could not open repository: {}", error.message()),
+                format!(
+                    "could not open repository: {}",
+                    gwz_repo_inspect::safe_git_message(&error, Some(&repo_path))
+                ),
                 filters,
             );
         }

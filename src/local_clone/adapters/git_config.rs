@@ -71,19 +71,22 @@ fn strip_remote_urls(path: &Path) -> Result<Vec<String>, String> {
         git2::RepositoryOpenFlags::NO_SEARCH,
         std::iter::empty::<&std::ffi::OsStr>(),
     )
-    .map_err(|error| error.message().to_owned())?;
+    .map_err(|error| gwz_repo_inspect::safe_git_message(&error, Some(path)))?;
     let mut config = repository
         .config()
         .and_then(|config| config.open_level(git2::ConfigLevel::Local))
-        .map_err(|error| error.message().to_owned())?;
+        .map_err(|error| gwz_repo_inspect::safe_git_message(&error, Some(path)))?;
     let mut dropped: Vec<(String, String)> = Vec::new();
     {
         let mut entries = config
             .entries(None)
-            .map_err(|error| error.message().to_owned())?;
+            .map_err(|error| gwz_repo_inspect::safe_git_message(&error, Some(path)))?;
         while let Some(entry) = entries.next() {
-            let entry = entry.map_err(|error| error.message().to_owned())?;
-            let name = entry.name().map_err(|error| error.message().to_owned())?;
+            let entry =
+                entry.map_err(|error| gwz_repo_inspect::safe_git_message(&error, Some(path)))?;
+            let name = entry
+                .name()
+                .map_err(|error| gwz_repo_inspect::safe_git_message(&error, Some(path)))?;
             let Some(remote) = remote_of_url_key(name) else {
                 continue;
             };
@@ -100,7 +103,12 @@ fn strip_remote_urls(path: &Path) -> Result<Vec<String>, String> {
         config
             .remove_multivar(&key, ".*")
             .or_else(|_| config.remove(&key))
-            .map_err(|error| format!("{key}: {}", error.message()))?;
+            .map_err(|error| {
+                format!(
+                    "{key}: {}",
+                    gwz_repo_inspect::safe_git_message(&error, Some(path))
+                )
+            })?;
         if !removed.contains(&remote) {
             removed.push(remote);
         }
