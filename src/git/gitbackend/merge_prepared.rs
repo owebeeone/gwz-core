@@ -4,7 +4,7 @@ use super::merge_support::{
     signature_from_prepared, signature_matches_prepared, validate_checked_merge_head,
     validate_prepared_merge_upstream_in_repo,
 };
-use super::pull_update::WorktreeRule;
+use super::pull_update::{WorktreeRule, rebase_keeping};
 use super::repository_support::{
     branch_ref_name, ensure_no_integration_in_progress, open_repo, resolve_commit_oid,
     verify_merge_result_with,
@@ -490,16 +490,9 @@ pub(super) fn rebase_onto(
     }
 
     let signature = merge_signature(&repo)?;
-    // The checkouts of the onto commit and of each replayed commit are safe and
-    // overwrite no ignored entry: libgit2 reports one at a path it writes as a
-    // conflict before it writes anything (pull has already refused every such entry).
-    let mut checkout = git2::build::CheckoutBuilder::new();
-    checkout.safe().overwrite_ignored(false);
-    let mut options = git2::RebaseOptions::new();
-    options.checkout_options(checkout);
-    let mut rebase = repo
-        .rebase(None, Some(&upstream_annotated), None, Some(&mut options))
-        .map_err(git_error)?;
+    // The onto commit and each replayed commit are checked out as pull's other updates
+    // are (pull has already refused every entry in their way).
+    let mut rebase = rebase_keeping(&repo, &upstream_annotated).map_err(git_error)?;
     // Replay each commit; git2 patches it into the index + worktree on `next()`. The
     // operation handle is dropped within the loop condition so the body can re-borrow.
     while rebase.next().transpose().map_err(git_error)?.is_some() {
