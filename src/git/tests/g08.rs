@@ -1,7 +1,7 @@
 use super::*;
-use crate::test_backend::{CloneRepo as _, call};
+use crate::test_backend::call;
 
-// The CLI-backed commit primitive (WS6) and SSH fail-fast behavior.
+// The CLI-backed commit primitive (WS6) and fail-fast behavior.
 
 #[test]
 fn prepared_push_preserves_wildcards_annotated_tags_shorthand_and_deletion() {
@@ -112,6 +112,7 @@ cfg_if::cfg_if! {
     if #[cfg(not(windows))] {
         #[test]
         fn a_clone_times_out_instead_of_hanging() {
+            use crate::test_backend::CloneRepo as _;
             use std::io::Read;
 
             // The stall limit is process-wide, so a short one needs its own process.
