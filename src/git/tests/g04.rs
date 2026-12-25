@@ -3,6 +3,7 @@ use super::*;
 #[test]
 pub(crate) fn remote_credentials_reject_plaintext_auth_when_helpers_are_disabled() {
     let result = remote_credential(
+        &Default::default(),
         "https://github.com/example/repo.git",
         None,
         git2::CredentialType::USER_PASS_PLAINTEXT,

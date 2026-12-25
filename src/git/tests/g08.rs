@@ -108,6 +108,7 @@ fn ssh_credential_callback_gives_up_after_one_agent_attempt() {
     // offer the agent once, then return an error — never re-offer it (which would loop).
     let mut attempts = 0u32;
     let first = remote_credential(
+        &Default::default(),
         "ssh://git@example.invalid/x.git",
         Some("git"),
         git2::CredentialType::SSH_KEY,
@@ -116,6 +117,7 @@ fn ssh_credential_callback_gives_up_after_one_agent_attempt() {
     );
     assert!(first.is_ok(), "first ssh-key request offers the agent");
     let second = remote_credential(
+        &Default::default(),
         "ssh://git@example.invalid/x.git",
         Some("git"),
         git2::CredentialType::SSH_KEY,
@@ -129,6 +131,7 @@ fn ssh_credential_callback_gives_up_after_one_agent_attempt() {
     // The username-negotiation phase must not consume an ssh attempt.
     let mut username_attempts = 0u32;
     let _ = remote_credential(
+        &Default::default(),
         "ssh://git@example.invalid/x.git",
         None,
         git2::CredentialType::USERNAME,

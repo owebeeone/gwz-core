@@ -2,6 +2,7 @@ use super::transport_observations::TransportAttempt;
 use super::*;
 
 pub(crate) mod identity;
+pub(crate) mod server;
 
 cfg_if::cfg_if! {
     if #[cfg(any(windows, test))] {
@@ -78,17 +79,19 @@ pub(crate) fn remote_fetch_options(
     credential_helpers: CredentialHelperPolicy,
     identity: Option<identity::SelectedIdentity>,
     attempt: Option<TransportAttempt>,
+    server: &server::Server,
 ) -> git2::FetchOptions<'static> {
-    fetch_options_with_progress(credential_helpers, identity, attempt, None)
+    fetch_options_with_progress(credential_helpers, identity, attempt, server, None)
 }
 
 pub(crate) fn fetch_options_with_progress<'a>(
     credential_helpers: CredentialHelperPolicy,
     identity: Option<identity::SelectedIdentity>,
     attempt: Option<TransportAttempt>,
+    server: &server::Server,
     progress: Option<&'a dyn Fn(crate::GitTransferProgress)>,
 ) -> git2::FetchOptions<'a> {
-    let mut callbacks = remote_callbacks(credential_helpers, identity, attempt);
+    let mut callbacks = remote_callbacks(credential_helpers, identity, attempt, server);
     if let Some(progress) = progress {
         callbacks.transfer_progress(move |stats| {
             progress(git_transfer_progress(&stats));
@@ -96,6 +99,7 @@ pub(crate) fn fetch_options_with_progress<'a>(
         });
     }
     let mut options = git2::FetchOptions::new();
+    options.follow_redirects(server.redirects());
     options.remote_callbacks(callbacks);
     options
 }
@@ -112,13 +116,14 @@ pub(crate) struct PushReport {
     pub(crate) updates: std::cell::RefCell<Vec<(String, git2::Oid)>>,
 }
 
-pub(crate) fn remote_push_options(
+pub(crate) fn remote_push_options<'a>(
     credential_helpers: CredentialHelperPolicy,
     identity: Option<identity::SelectedIdentity>,
     attempt: Option<TransportAttempt>,
-    report: &PushReport,
-) -> git2::PushOptions<'_> {
-    let mut callbacks = remote_callbacks(credential_helpers, identity, attempt);
+    server: &server::Server,
+    report: &'a PushReport,
+) -> git2::PushOptions<'a> {
+    let mut callbacks = remote_callbacks(credential_helpers, identity, attempt, server);
     callbacks.push_negotiation(|updates| {
         report
             .updates
@@ -144,6 +149,7 @@ pub(crate) fn remote_push_options(
         Ok(())
     });
     let mut options = git2::PushOptions::new();
+    options.follow_redirects(server.redirects());
     options.remote_callbacks(callbacks);
     options
 }
@@ -159,8 +165,10 @@ pub(crate) fn remote_callbacks<'a>(
     credential_helpers: CredentialHelperPolicy,
     identity: Option<identity::SelectedIdentity>,
     attempt: Option<TransportAttempt>,
+    server: &server::Server,
 ) -> git2::RemoteCallbacks<'a> {
     let mut callbacks = git2::RemoteCallbacks::new();
+    let server = server.clone();
     // libgit2 re-invokes this after each auth rejection; track SSH attempts so we offer
     // the agent once and then fail, instead of re-offering a dead credential forever.
     let mut ssh_attempts = 0u32;
@@ -193,8 +201,16 @@ pub(crate) fn remote_callbacks<'a>(
                 allowed_types,
                 &mut ssh_attempts,
             )
+        } else if server.elsewhere {
+            return Err(git2::Error::new(
+                git2::ErrorCode::Auth,
+                git2::ErrorClass::Callback,
+                "the address leads to another host, and GWZ signs in only to the host that the \
+                 address names; set the remote to the new address with `git remote set-url`",
+            ));
         } else {
             let credential = remote_credential(
+                &server,
                 url,
                 username_from_url,
                 allowed_types,
@@ -259,6 +275,7 @@ pub(crate) fn explicit_credential(
 }
 
 pub(crate) fn remote_credential(
+    server: &server::Server,
     url: &str,
     username_from_url: Option<&str>,
     allowed_types: git2::CredentialType,
@@ -294,12 +311,19 @@ pub(crate) fn remote_credential(
     if allowed_types.is_username() {
         return git2::Cred::username(username);
     }
+    let mut problem = "GWZ could not acquire credentials for the requested remote";
     if allowed_types.is_user_pass_plaintext()
         && credential_helpers == CredentialHelperPolicy::AllowConfigured
-        && let Ok(config) = git2::Config::open_default()
-        && let Ok(credential) = git2::Cred::credential_helper(&config, url, username_from_url)
     {
-        return Ok(credential);
+        match server.ask_helper(url, username_from_url) {
+            Ok(Some(credential)) => {
+                return Ok(credential);
+            }
+            Ok(None) => {}
+            Err(unclear) => {
+                problem = unclear;
+            }
+        }
     }
     if allowed_types.is_default() {
         return git2::Cred::default();
@@ -307,6 +331,6 @@ pub(crate) fn remote_credential(
     Err(git2::Error::new(
         git2::ErrorCode::Auth,
         git2::ErrorClass::Callback,
-        "GWZ could not acquire credentials for the requested remote",
+        problem,
     ))
 }
