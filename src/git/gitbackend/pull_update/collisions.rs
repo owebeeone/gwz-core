@@ -4,9 +4,9 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 
+use git2::Binding;
 use unicode_normalization::UnicodeNormalization;
 
-use super::checkout::checkout_with;
 use super::*;
 
 /// How an entry found in an update's way relates to the index.
@@ -487,22 +487,32 @@ fn dry_run_checkout_conflicts(
             }
             true
         });
-    // The dry-run bit makes libgit2 stop after computing actions and notifying, before it
-    // removes or writes anything (libgit2 checkout.c, after `checkout_get_actions`); the
-    // don't-write-index bit keeps its cleanup from writing the index back.
-    let result = checkout_with(
-        repo,
-        tree.as_object(),
-        &mut builder,
-        GIT_CHECKOUT_DRY_RUN | GIT_CHECKOUT_DONT_WRITE_INDEX,
-    );
+    // SAFETY: `options` is initialized by libgit2 before use; `builder`
+    // (whose notify payload `configure` points at) and `conflicts` outlive the
+    // call; `repo` and `tree` are live handles of the same repository. The
+    // dry-run bit makes libgit2 stop after computing actions and notifying,
+    // before it removes or writes anything (libgit2 checkout.c, after
+    // `checkout_get_actions`); the don't-write-index bit keeps its cleanup from
+    // writing the index back.
+    let code = unsafe {
+        let mut options = std::mem::MaybeUninit::<libgit2_sys::git_checkout_options>::zeroed();
+        let init = libgit2_sys::git_checkout_init_options(
+            options.as_mut_ptr(),
+            libgit2_sys::GIT_CHECKOUT_OPTIONS_VERSION,
+        );
+        if init < 0 {
+            return Err(git_error(git2::Error::last_error(init)));
+        }
+        let options = options.assume_init_mut();
+        builder.configure(options);
+        options.checkout_strategy |= GIT_CHECKOUT_DRY_RUN | GIT_CHECKOUT_DONT_WRITE_INDEX;
+        libgit2_sys::git_checkout_tree(repo.raw(), tree.as_object().raw(), options)
+    };
     drop(builder);
     // A conflict without ALLOW_CONFLICTS ends the dry run with GIT_ECONFLICT
-    // after every conflict was notified; any other error is a failure.
-    if let Err(error) = result
-        && error.code() != git2::ErrorCode::Conflict
-    {
-        return Err(git_error(error));
+    // after every conflict was notified; anything else negative is a failure.
+    if code < 0 && code != libgit2_sys::GIT_ECONFLICT {
+        return Err(git_error(git2::Error::last_error(code)));
     }
     Ok(conflicts)
 }

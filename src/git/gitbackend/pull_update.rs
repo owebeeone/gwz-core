@@ -16,9 +16,7 @@ use super::merge_prepared::{
 use super::repository_support::open_repo;
 use super::*;
 
-mod checkout;
 mod collisions;
-pub(super) use checkout::{checkout_keeping, rebase_keeping};
 use collisions::{blocked_entries, replay_blocked};
 
 cfg_if::cfg_if! {
@@ -65,22 +63,23 @@ impl WorktreeRule {
         }
     }
 
-    /// The safe checkout of `object` the update runs. Pull's (`checkout_keeping`) also
-    /// overwrites and removes no entry that is not tracked. The check before it already
-    /// refused each one in the way, so this only decides what a race does.
+    /// The safe checkout of `object` the update runs. Under pull's rule libgit2
+    /// treats an ignored entry at a path it writes as a conflict
+    /// (`GIT_CHECKOUT_DONT_OVERWRITE_IGNORED`): its conflict pass runs before it
+    /// writes or removes anything, so the checkout fails with "conflict prevents
+    /// checkout" and leaves the worktree as it was. The check before it already
+    /// refused every such entry, so this only decides what a race does.
     pub(super) fn checkout_tree(
         self,
         repo: &git2::Repository,
         object: &git2::Object<'_>,
     ) -> Result<(), git2::Error> {
-        match self {
-            Self::RequireClean => {
-                let mut checkout = git2::build::CheckoutBuilder::new();
-                checkout.safe();
-                repo.checkout_tree(object, Some(&mut checkout))
-            }
-            Self::AllowUntracked => checkout_keeping(repo, object),
+        let mut checkout = git2::build::CheckoutBuilder::new();
+        checkout.safe();
+        if self == Self::AllowUntracked {
+            checkout.overwrite_ignored(false);
         }
+        repo.checkout_tree(object, Some(&mut checkout))
     }
 }
 
