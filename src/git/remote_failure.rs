@@ -31,12 +31,6 @@ pub(crate) fn carried_error(failure: &Failure) -> ModelError {
     ModelError::new(code(failure.kind()), failure.to_string())
 }
 
-/// Whether libgit2 refused to follow a redirect to another host, or to an address
-/// that is less safe (`util/net.c:963`, `:973`).
-pub(crate) fn leads_elsewhere(error: &git2::Error) -> bool {
-    error.class() == ErrorClass::Net && error.message().starts_with("cannot redirect from '")
-}
-
 /// The wire code of each kind of failure.
 fn code(kind: FailureKind) -> ErrorCode {
     match kind {
