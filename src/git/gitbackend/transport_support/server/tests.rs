@@ -1,3 +1,6 @@
+//! What a helper is asked about, for each form in which libgit2 tells an address.
+//! `gwz-cli`'s `sign_in_host` test runs the real commands.
+
 use super::*;
 
 fn repository() -> (tempfile::TempDir, git2::Repository) {
@@ -132,7 +135,7 @@ fn a_call_that_is_led_elsewhere_is_made_again_without_a_sign_in() {
             rounds += 1;
             Err(elsewhere())
         });
-        assert!(leads_elsewhere(&result.unwrap_err()));
+        assert!(leads_elsewhere(&result.unwrap_err(), "a"));
         assert_eq!(rounds, expected, "{value}");
     }
     let mut config = repo.config().unwrap();
@@ -160,16 +163,155 @@ fn a_call_that_is_led_elsewhere_has_no_user_in_its_address() {
         let name = format!("url.https://u:p@good.test/.{rule}");
         config.set_str(&name, "https://good.test/").unwrap();
     }
-    assert!(server.create(&repo, "new", bare).is_err());
-    assert!(server.problem.take().is_some());
+    let settings = std::fs::read(repo.path().join("config")).unwrap();
+    let made = server.create(&repo, "new", bare).unwrap();
+    assert_eq!(made.url().unwrap(), bare);
+    let kept = std::fs::read_to_string(repo.path().join("config")).unwrap();
+    assert!(kept.starts_with(std::str::from_utf8(&settings).unwrap()));
+    assert!(!kept.contains(STAND_IN));
     let anonymous = repo.remote_anonymous(url).unwrap();
     for remote in [named, anonymous] {
         let (_settings, unsigned) = server.unsigned(&repo, &remote, url).unwrap().unwrap();
         assert_eq!(unsigned.url().unwrap(), bare);
-        assert_eq!(unsigned.pushurl().unwrap(), Some(bare));
+        assert_eq!(unsigned.pushurl().unwrap().unwrap_or(bare), bare);
         assert_eq!(unsigned.name().unwrap(), remote.name().unwrap());
         assert!(server.unsigned(&repo, &unsigned, bare).unwrap().is_none());
     }
     let kept = git2::Repository::open(repo.path()).unwrap();
     assert_eq!(kept.find_remote("a.b").unwrap().url().unwrap(), url);
+}
+
+/// The question about an address written as `url`, told as `told`.
+fn asked(url: &str, told: &str, user: Option<&str>) -> Option<String> {
+    server(url).asking(told, user)
+}
+
+#[test]
+fn an_address_is_asked_about_as_it_is_told_where_everybody_reads_it_alike() {
+    for (told, user) in [
+        ("https://example.com/a.git", None),
+        ("https://example.com:8443/a@b/c?d=e", None),
+        ("https://me@example.com/a.git", Some("me")),
+        ("https://me@b.c@example.com/a.git", Some("me@b.c")),
+        ("https://me:p@ss@example.com/a.git", Some("me")),
+        // As WinHTTP tells it.
+        ("https://me%40b.c@example.com/a.git", Some("me@b.c")),
+        // From here on not HTTP.
+        ("ssh://me@example.com:22/a.git", Some("me")),
+        ("ssh://me@10.0.0.1/a.git", Some("me")),
+        ("ssh://me@010.0.0.1/a.git", Some("me")),
+    ] {
+        let url = if told.starts_with("https") {
+            "https://EXAMPLE.com/"
+        } else {
+            told
+        };
+        // The user goes beside the address and not in it, and a password nowhere.
+        let (scheme, rest) = told.split_once("://").unwrap();
+        let (server, path) = rest.split_once('/').unwrap();
+        let host = server.rsplit('@').next().unwrap();
+        let expected = format!("{scheme}://{host}/{path}");
+        assert_eq!(asked(url, told, user), Some(expected));
+    }
+}
+
+#[test]
+fn what_stands_before_the_host_is_left_out_where_it_could_be_read_as_one() {
+    let url = "https://example.com/";
+    for (told, user) in [
+        ("https://github.com/@example.com:1/a", Some("github.com/")),
+        ("https://github.com#@example.com:1/a", Some("github.com#")),
+        ("https://github.com?@example.com:1/a", Some("github.com?")),
+        ("https://github.com\\@example.com:1/a", Some("github.com\\")),
+        ("https://x:@github.com/@example.com:1/a", Some("x")),
+        (
+            "https://x@example.com:9/@example.com:1/a",
+            Some("x@example.com:9/"),
+        ),
+    ] {
+        let address = asked(url, told, user);
+        assert_eq!(
+            address.as_deref(),
+            Some("https://example.com:1/a"),
+            "{told}"
+        );
+    }
+    for (url, told) in [
+        ("ssh://github.com#@example.com/a", "ssh://example.com/a"),
+        ("git@example.com:a/b.git", "ssh://example.com/a/b.git"),
+        ("example.com:a", "ssh://example.com/a"),
+        ("[example.com:22]:a", "ssh://example.com:22/a"),
+        ("ssh://a%40b:p%0a@example.com/a", "ssh://example.com/a"),
+    ] {
+        assert_eq!(asked(url, url, Some("git")).as_deref(), Some(told));
+    }
+    let six = asked("http://[::1]:80/a", "http://::1:81/a", None);
+    assert_eq!(six.as_deref(), Some("http://[::1]:81/a"));
+}
+
+#[test]
+fn nothing_is_asked_where_the_host_is_not_certain() {
+    let url = "https://example.com/";
+    for (url, told, user) in [
+        // In two places.
+        (url, "https://x:@example.com:9/@example.com/a", Some("x")),
+        // Another host, or none.
+        (url, "https://github.com/a", None),
+        (url, "https://example.com.evil.test/a", None),
+        (url, "https://example.com", Some("x")),
+        // A line of its own.
+        (
+            url,
+            "https://x\nhost=github.com@example.com/a",
+            Some("x\nhost=github.com"),
+        ),
+        ("https://ｇithub.com/", "https://ｇithub.com/a", None),
+        (
+            "ssh://github.com%2f.evil.test/a",
+            "ssh://github.com%2f.evil.test/a",
+            None,
+        ),
+        (
+            "ssh://github.com?.evil.test/a",
+            "ssh://github.com?.evil.test/a",
+            None,
+        ),
+        (
+            "a@github.com@evil.test:a",
+            "a@github.com@evil.test:a",
+            Some("a"),
+        ),
+        ("[h.test:1@evil.test]:a", "[h.test:1@evil.test]:a", None),
+    ] {
+        assert_eq!(asked(url, told, user), None, "{told}");
+    }
+    let coded = asked("https://bücher.example/", "https://bücher.example/a", None);
+    assert!(coded.is_some());
+}
+
+#[test]
+fn only_a_call_that_is_led_elsewhere_loses_the_sign_in_in_its_address() {
+    let mut server = Server::default();
+    assert_eq!(server.bare("https://u:p@h.test/a").unwrap(), None);
+    server.elsewhere = true;
+    for (url, unsigned) in [
+        ("https://u:p@h.test:1/a@b", Some("https://h.test:1/a@b")),
+        ("HTTP://u@[2001:db8::1]/a", Some("HTTP://[2001:db8::1]/a")),
+        ("https://h.test/u@b", None),
+    ] {
+        assert_eq!(server.bare(url).unwrap().as_deref(), unsigned, "{url}");
+    }
+}
+
+/// macOS reads the first number as 12.0.0.5, others as 10.0.0.5.
+#[test]
+fn a_number_is_a_host_only_as_everybody_writes_it() {
+    let (_folder, repo) = repository();
+    for host in ["012.0.0.5", "10.5", "0xa.0.0.5", "167772165", "10.0.0.5."] {
+        let url = format!("https://{host}/a");
+        assert!(Server::default().set(&repo, &url).is_err(), "{host}");
+    }
+    for host in ["10.0.0.5", "[::1]", "[0::1]", "10.example", "example.com."] {
+        server(&format!("https://{host}/a"));
+    }
 }

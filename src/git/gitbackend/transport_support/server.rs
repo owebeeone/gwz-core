@@ -7,17 +7,21 @@
 //! (`transports/winhttp.c`), and an answer given before the redirect goes along on
 //! every system. So a call that may sign in follows redirects on its own host
 //! only, and one that is led elsewhere is made again and signs in to nobody, with
-//! no user name or password in its address either.
+//! no user name or password in its address either. It is not made where Windows
+//! could sign in all the same.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 
 use gwz_connect::{CallContext, Connector, Shape};
-use gwz_git_url::{Address, Kind, Platform, parse};
+use gwz_git_url::{Address, Kind, Platform, Problem, parse};
 
 use super::{Git2Backend, go_on};
-use crate::git::remote_failure::leads_elsewhere;
+
+/// The address in the settings of a remote whose real one no rule of the user's may
+/// change: the longest `insteadOf` applies, and only the one made for it names all of this.
+const STAND_IN: &str = "gwz:unsigned";
 
 /// The server of one libgit2 call.
 #[derive(Clone, Default)]
@@ -65,7 +69,12 @@ pub(crate) fn reaching<T>(
         result = work(&server);
     }
     // libgit2 follows only the first request, so nothing has been done yet.
-    if server.may_leave.get() && result.as_ref().err().is_some_and(leads_elsewhere) {
+    let led_away = result.as_ref().err().is_some_and(|error| {
+        let address = server.address.borrow();
+        let host = address.as_ref().and_then(Address::host);
+        host.is_some_and(|host| leads_elsewhere(error, host))
+    });
+    if server.may_leave.get() && led_away {
         go_on(call)?;
         server.elsewhere = true;
         result = work(&server);
@@ -87,12 +96,46 @@ fn may_leave(repo: &git2::Repository) -> Result<bool, git2::Error> {
     }
 }
 
+/// Whether libgit2 refused to follow a redirect from `host` to another host
+/// (`util/net.c:973`). Where it refuses the scheme (`:963`), that stands in place of
+/// the host.
+fn leads_elsewhere(error: &git2::Error, host: &str) -> bool {
+    let refusal = format!("cannot redirect from '{host}' to '");
+    error.class() == git2::ErrorClass::Net
+        && error.message().to_ascii_lowercase().starts_with(&refusal)
+}
+
 /// `url` without its user name and password, if it holds any.
 fn without_user(url: &str) -> Option<String> {
     let (scheme, rest) = url.split_once("://")?;
     let (server, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
     let (_, host) = server.rsplit_once('@')?;
     Some(format!("{scheme}://{host}{path}"))
+}
+
+/// Whether every program reads `host` as a host, and as this one. Of a name in other
+/// letters only the coded form is sure to be this one.
+fn is_certain(host: &str) -> bool {
+    let coded = || url::Host::parse(host).is_ok_and(|read| read.to_string().contains("xn--"));
+    !host.contains(|c: char| "/?#\\%@ ".contains(c) || c.is_control())
+        && (host.is_ascii() || coded())
+}
+
+/// Whether `host` is an IP number like 010.0.0.1 or 127.1. macOS begins the first one
+/// with ten, others with eight. An SSH address may have one: a helper is asked about it
+/// as it is written.
+fn is_odd_number(host: &str) -> bool {
+    url::Host::parse(host)
+        .is_ok_and(|read| matches!(read, url::Host::Ipv4(_)) && read.to_string() != host)
+}
+
+/// The rule by which [`STAND_IN`] stands for `url`.
+fn rule(url: &str) -> String {
+    format!("url.{url}.insteadOf")
+}
+
+fn file_error(error: std::io::Error) -> git2::Error {
+    git2::Error::from_str(&format!("cannot change the settings of a remote: {error}"))
 }
 
 fn refused(problem: &str) -> git2::Error {
@@ -120,6 +163,42 @@ impl Server {
         }
     }
 
+    fn refuse(&self, problem: &str) -> git2::Error {
+        *self.problem.borrow_mut() = Some(problem.to_owned());
+        refused(problem)
+    }
+
+    /// `url` without its user name and password, if it has any and the call is led
+    /// elsewhere.
+    fn bare(&self, url: &str) -> Result<Option<String>, git2::Error> {
+        if !self.elsewhere {
+            return Ok(None);
+        }
+        let bare = without_user(url);
+        if signs_in_by_itself(bare.as_deref().unwrap_or(url)) {
+            return Err(self.refuse(
+                "the address leads to another host, where Windows could sign in as you; set the \
+                 remote to the new address with `git remote set-url`",
+            ));
+        }
+        Ok(bare)
+    }
+
+    /// Gives back `remote` if every call to it contacts `url`.
+    fn sure<'repo>(
+        &self,
+        remote: git2::Remote<'repo>,
+        url: &str,
+    ) -> Result<git2::Remote<'repo>, git2::Error> {
+        if remote.url()? != url || remote.pushurl()?.is_some_and(|push| push != url) {
+            return Err(self.refuse(
+                "the address leads to another host, and could not be used without its user name \
+                 and password; use the address of that host",
+            ));
+        }
+        Ok(remote)
+    }
+
     /// The remote to use for `remote` and its address `url`, if it is another one: a
     /// call that is led elsewhere uses the address without its user name and password.
     /// The settings for that are in the folder. Only `repo` sees them, and what is
@@ -130,36 +209,29 @@ impl Server {
         remote: &git2::Remote<'_>,
         url: &str,
     ) -> Result<Option<(tempfile::TempDir, git2::Remote<'repo>)>, git2::Error> {
-        let Some(url) = without_user(url).filter(|_| self.elsewhere) else {
+        let Some(url) = self.bare(url)? else {
             return Ok(None);
         };
-        let folder = tempfile::tempdir().map_err(|error| {
-            let text = format!("cannot make a temporary folder: {error}");
-            git2::Error::from_str(&text)
-        })?;
+        let folder = tempfile::tempdir().map_err(file_error)?;
         let file = folder.path().join("config");
         let mut settings = git2::Config::open(&file)?;
-        // The user's own rules must not put them back: the longest one applies.
-        for rule in ["insteadOf", "pushInsteadOf"] {
-            settings.set_str(&format!("url.{url}.{rule}"), &url)?;
-        }
+        settings.set_str(&rule(&url), STAND_IN)?;
         let name = remote.name()?;
         if let Some(name) = name {
             for key in ["url", "pushurl"] {
-                settings.set_str(&format!("remote.{name}.{key}"), &url)?;
+                settings.set_str(&format!("remote.{name}.{key}"), STAND_IN)?;
             }
         }
         let level = git2::ConfigLevel::App;
         repo.config()?.add_file(&file, level, true)?;
         let unsigned = match name {
             Some(name) => repo.find_remote(name),
-            None => repo.remote_anonymous(&url),
+            None => repo.remote_anonymous(STAND_IN),
         }?;
-        Ok(Some((folder, unsigned)))
+        Ok(Some((folder, self.sure(unsigned, &url)?)))
     }
 
     /// Makes the remote of a clone, whose address the user's settings may change.
-    /// After a call that is led elsewhere, its address must be set once more.
     pub(crate) fn create<'repo>(
         &self,
         repo: &'repo git2::Repository,
@@ -171,18 +243,17 @@ impl Server {
         if self.served.get() != self.shape {
             return Err(refused("the settings change how the address is reached"));
         }
-        let Some(url) = without_user(remote.url()?).filter(|_| self.elsewhere) else {
+        let Some(url) = self.bare(remote.url()?)? else {
             return Ok(remote);
         };
-        repo.remote_set_url(name, &url)?;
-        let remote = repo.find_remote(name)?;
-        if remote.url()? != url {
-            let problem = "the address leads to another host, and the settings add a user \
-                           name to it; use the address of that host";
-            *self.problem.borrow_mut() = Some(problem.to_owned());
-            return Err(refused(problem));
-        }
-        Ok(remote)
+        // Settings of their own, as in `unsigned`, would also take in what the clone writes.
+        let file = repo.path().join("config");
+        let settings = std::fs::read(&file).map_err(file_error)?;
+        repo.config()?.set_str(&rule(&url), STAND_IN)?;
+        repo.remote_set_url(name, STAND_IN)?;
+        let unsigned = repo.find_remote(name)?;
+        std::fs::write(&file, settings).map_err(file_error)?;
+        self.sure(unsigned, &url)
     }
 
     /// Takes the address that libgit2 will contact for `repo`. One whose host
@@ -196,20 +267,26 @@ impl Server {
                 .eq_ignore_ascii_case(scheme)
                 .then(|| &url[scheme.len()..])
         });
-        // libgit2 ends a host only at a slash.
-        let ends_at_slash = matches!(address.written_path().chars().next(), None | Some('/'));
-        let problem = match address.kind() {
-            _ if rest.is_none() => None,
-            Kind::Invalid(problem) => Some(problem.to_string()),
-            _ if !ends_at_slash || rest.is_some_and(|rest| rest.starts_with('/')) => {
-                Some("the address has an unusable host".to_owned())
+        if let Some(rest) = rest {
+            // libgit2 ends a host only at a slash.
+            let server = rest.split('/').next().unwrap_or_default();
+            let host = server.rsplit('@').next().unwrap_or_default();
+            let odd = host.contains('%') || address.host().is_some_and(is_odd_number);
+            match address.kind() {
+                Kind::Invalid(problem @ (Problem::BadPort | Problem::ControlCharacter)) => {
+                    return Err(self.refuse(&problem.to_string()));
+                }
+                Kind::Http | Kind::Https
+                    if !odd && !server.is_empty() && !server.contains(['?', '#']) => {}
+                _ => {
+                    return Err(self.refuse(
+                        "the host in the address of the remote is missing or can be read in more \
+                         than one way, so nothing was sent; write it without %, ?, # or \\, a \
+                         number as in 192.0.2.1, and ? and # in a user name or password as %3F \
+                         and %23",
+                    ));
+                }
             }
-            _ => None,
-        };
-        if let Some(problem) = problem {
-            let error = refused(&problem);
-            *self.problem.borrow_mut() = Some(problem);
-            return Err(error);
         }
         self.serve(&address);
         *self.address.borrow_mut() = Some(address);
@@ -219,19 +296,31 @@ impl Server {
     /// The address, without a user, to ask a credential helper about. `told` and
     /// `user` are what libgit2 tells the credentials callback. A redirect on the
     /// same host may have changed all but the host, which is therefore looked for
-    /// in `told`. `None` if it could stand in more than one place.
+    /// in `told`. `None` if it could stand in more than one place, or be read as
+    /// another one.
     pub(crate) fn asking(&self, told: &str, user: Option<&str>) -> Option<String> {
         let address = self.address.borrow();
         let address = address.as_ref()?;
-        let name = address.host()?;
-        // Of an SSH address libgit2 decodes the host after it has found it.
-        if address.kind() == &Kind::Ssh && told.contains('%') {
+        let name = address.host().filter(|name| is_certain(name))?;
+        // Each line that a helper reads is a statement of its own.
+        if user.is_some_and(|user| user.contains(char::is_control)) {
             return None;
         }
         let host = match name.contains(':') {
             true => format!("[{name}]"),
             false => name.to_owned(),
         };
+        // No server sends a call over SSH elsewhere.
+        if address.over_ssh() {
+            // libgit2 ends the user in `user@host:path` at the first of these signs.
+            let user = address.user().unwrap_or_default();
+            if address.kind() == &Kind::Scp && (address.has_password() || user.contains('@')) {
+                return None;
+            }
+            let port = address.port().map(|port| format!(":{port}"));
+            let path = address.written_path().trim_start_matches('/');
+            return Some(format!("ssh://{host}{}/{path}", port.unwrap_or_default()));
+        }
         let (scheme, rest) = told.split_once("://")?;
         // The port and the path, if the host stands at `start`.
         let after_host = |start: usize| {
@@ -259,6 +348,18 @@ impl Server {
             found.next().is_none().then_some(only)
         })?;
         Some(format!("{scheme}://{host}{after}"))
+    }
+}
+
+cfg_if::cfg_if! {
+    if #[cfg(windows)] {
+        mod zone;
+        use zone::signs_in_by_itself;
+    } else {
+        /// Only on Windows libgit2 signs in without being told to.
+        fn signs_in_by_itself(_url: &str) -> bool {
+            false
+        }
     }
 }
 

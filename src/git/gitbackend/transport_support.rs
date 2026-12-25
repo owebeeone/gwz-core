@@ -250,8 +250,8 @@ pub(crate) fn remote_callbacks<'a>(
             return Err(git2::Error::new(
                 git2::ErrorCode::Auth,
                 git2::ErrorClass::Callback,
-                "the address leads to another host, and GWZ signs in only to the host it names; \
-                 use the address of that host",
+                "the address leads to another host, and GWZ signs in only to the host that the \
+                 address names; set the remote to the new address with `git remote set-url`",
             ));
         }
         if ssh_attempts != 0 && allowed_types.is_ssh_key() {
@@ -412,8 +412,9 @@ pub(crate) fn remote_credential(
             return Err(git2::Error::new(
                 git2::ErrorCode::Auth,
                 git2::ErrorClass::Callback,
-                "the server asks for a user name and password, but the address can be read in \
-                 more than one way, so no credential helper is asked",
+                "the host cannot be told for certain from the address, so no Git credential \
+                 helper was asked; use an address without special characters in or before the \
+                 host",
             ));
         };
         match helper_credential(call, url, username_from_url, HELPER_LIMIT) {
@@ -435,7 +436,9 @@ pub(crate) fn helper_credential(
     let call = call.with_deadline(Instant::now() + limit);
     match gwz_credentials::fill(&call, Program::new("git"), url, username) {
         Ok(answer) => {
-            git2::Cred::userpass_plaintext(answer.username.expose(), answer.password.expose())
+            // The name in the address goes first, and libgit2 takes no other over SSH.
+            let username = username.unwrap_or(answer.username.expose());
+            git2::Cred::userpass_plaintext(username, answer.password.expose())
         }
         Err(error) => Err(git2::Error::new(
             match error {

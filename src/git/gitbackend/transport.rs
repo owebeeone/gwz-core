@@ -43,11 +43,7 @@ pub(in crate::git) fn clone_repo_named(
             server,
             Some(progress),
         ));
-        let repo = builder.clone(url, path)?;
-        if server.elsewhere {
-            repo.remote_set_url(remote, url)?;
-        }
-        Ok(repo)
+        builder.clone(url, path)
     })
     .map_err(|error| attempt.failed(error))?;
     attempt.succeeded();
