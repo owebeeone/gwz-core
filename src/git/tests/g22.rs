@@ -315,7 +315,9 @@ fn an_address_over_ssh_that_no_connector_serves_is_refused() {
         let codes = calls(&backend, &call(), &repo, url);
         assert_eq!(codes, vec![ErrorCode::InvalidRequest; 7], "{url}");
         let error = backend.fetch(&call(), &repo, "origin").unwrap_err();
-        assert!(error.message.contains("set HOME"), "{}", error.message);
+        for cause in ["this program has given GWZ no way", "set HOME"] {
+            assert!(error.message.contains(cause), "{}", error.message);
+        }
         let rows = backend.observations.snapshot();
         assert!(rows.iter().all(|row| row.connection.is_none()));
     }
@@ -376,6 +378,38 @@ fn a_call_reports_its_connection_and_what_was_refused() {
         transferring_ms: 4,
     };
     assert_eq!(row.connection, Some(expected));
+}
+
+#[test]
+fn a_call_reports_how_it_signed_in() {
+    use crate::TransportCredentialMethod as Method;
+    let temp = TempDir::new("served-methods");
+    let repo = repositories(&temp, 1);
+    let kinds = [
+        (IdentityKind::Agent, Method::Agent),
+        (IdentityKind::KeyFile, Method::File),
+        (IdentityKind::Helper, Method::Helper),
+        // The protocol has no word for that of the address.
+        (IdentityKind::Password, Method::Unknown),
+    ];
+    let reports = kinds.map(|(kind, _)| Report {
+        identity: Some(kind),
+        ..Report::default()
+    });
+    let reporting = Reporting(Mutex::new(reports.to_vec()));
+    let backend = Git2Backend::new().reaching_remotes_through(Arc::new(reporting));
+    let url = format!("{}r.git", HOSTS[0]);
+    backend.add_remote(&repo, "origin", &url).unwrap();
+    for (kind, method) in kinds {
+        backend.fetch(&call(), &repo, "origin").unwrap_err();
+        let row = backend.observations.snapshot().pop().unwrap();
+        let expected = (method, true);
+        assert_eq!(
+            (row.credential_method, row.credential_offered),
+            expected,
+            "{kind:?}"
+        );
+    }
 }
 
 /// Each call that contacts a remote, on a repository whose `origin` is at `url`.

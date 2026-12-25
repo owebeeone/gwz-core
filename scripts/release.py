@@ -118,8 +118,8 @@ def cargo_env() -> dict[str, str]:
     return env
 
 
-def run_fmt_check(*, cargo_root: Path):
-    result = run(["cargo", "fmt", "--check"], cwd=cargo_root, check=False)
+def run_fmt_check():
+    result = run(["cargo", "fmt", "--check"], cwd=REPO, check=False)
     if result.returncode != 0:
         print(
             "\nrelease: rustfmt check failed. Run this from the gwz-core repo root, "
@@ -433,11 +433,11 @@ def bump_bazel_version(version: str) -> bool:
     return True
 
 
-def assert_lock_current(*, cargo_root: Path):
+def assert_lock_current():
     """Fail fast when Cargo.lock does not match Cargo.toml (e.g. new dep without lock update)."""
     result = run(
         ["cargo", "metadata", "--format-version", "1", "--locked"],
-        cwd=cargo_root,
+        cwd=REPO,
         capture=True,
         check=False,
     )
@@ -455,11 +455,11 @@ def assert_lock_current(*, cargo_root: Path):
     )
 
 
-def refresh_cargo_lock(*, cargo_root: Path) -> bool:
+def refresh_cargo_lock() -> bool:
     """Regenerate Cargo.lock from Cargo.toml. Returns True if the lock file changed."""
-    lock = cargo_root / "Cargo.lock"
+    lock = REPO / "Cargo.lock"
     before = lock.read_text(encoding="utf-8") if lock.is_file() else ""
-    run(["cargo", "generate-lockfile"], cwd=cargo_root)
+    run(["cargo", "generate-lockfile"], cwd=REPO)
     after = lock.read_text(encoding="utf-8")
     if after == before:
         log("Cargo.lock already matches Cargo.toml")
@@ -515,37 +515,37 @@ def push_release(branch: str, tag: str, *, expected_head: str):
     log(f"pushed {branch} + {tag} to origin (atomic)")
 
 
-def run_checked_boundary_gates(*, cargo_root: Path):
+def run_checked_boundary_gates():
     """Check the real source tree; mutation/compiler suites are manual-only."""
     run(
         [sys.executable, CHECKED_ARTIFACT_BOUNDARY],
-        cwd=cargo_root,
+        cwd=REPO,
     )
     test_env = cargo_env()
-    test_env["CLIPPY_CONF_DIR"] = str(cargo_root)
+    test_env["CLIPPY_CONF_DIR"] = str(REPO)
     run(
         ["cargo", "clippy", "--all-targets", "--all-features", "--", "-D", "warnings"],
-        cwd=cargo_root,
+        cwd=REPO,
         env=test_env,
     )
 
 
-def gate_exact_release_commit(*, cargo_root: Path, expected_head: str):
+def gate_exact_release_commit(*, expected_head: str):
     """On the exact commit that can be tagged, run mandatory gates."""
     require_exact_clean_release_tree(
-        cargo_root=cargo_root, expected_head=expected_head, phase="before"
+        expected_head=expected_head, phase="before"
     )
-    run_checked_boundary_gates(cargo_root=cargo_root)
+    run_checked_boundary_gates()
     require_exact_clean_release_tree(
-        cargo_root=cargo_root, expected_head=expected_head, phase="after"
+        expected_head=expected_head, phase="after"
     )
 
 
 def require_exact_clean_release_tree(
-    *, cargo_root: Path, expected_head: str, phase: str
+    *, expected_head: str, phase: str
 ):
     observed = run(
-        ["git", "rev-parse", "HEAD"], cwd=cargo_root, capture=True
+        ["git", "rev-parse", "HEAD"], cwd=REPO, capture=True
     ).stdout.strip()
     if observed != expected_head:
         fail(
@@ -553,13 +553,13 @@ def require_exact_clean_release_tree(
             f"{expected_head[:10]}"
         )
     dirty = run(
-        ["git", "status", "--porcelain"], cwd=cargo_root, capture=True
+        ["git", "status", "--porcelain"], cwd=REPO, capture=True
     ).stdout.strip()
     if dirty:
         fail(f"release gate tree is dirty {phase} the exact-target gate:\n{dirty}")
 
 
-def read_publish_order(*, cargo_root: Path) -> list[str]:
+def read_publish_order() -> list[str]:
     """The publish order, derived from the manifests by the lockstep gate.
 
     Read from `check_crate_versions.py --print-publish-order` rather than
@@ -567,8 +567,8 @@ def read_publish_order(*, cargo_root: Path) -> list[str]:
     leave this script packaging the wrong set in the wrong order.
     """
     result = run(
-        [sys.executable, CRATE_VERSIONS, "--root", cargo_root, "--print-publish-order"],
-        cwd=cargo_root,
+        [sys.executable, CRATE_VERSIONS, "--root", REPO, "--print-publish-order"],
+        cwd=REPO,
         capture=True,
     )
     names = result.stdout.split()
@@ -577,7 +577,7 @@ def read_publish_order(*, cargo_root: Path) -> list[str]:
     return names
 
 
-def gate_release_publication(*, cargo_root: Path, expected_head: str, tag: str):
+def gate_release_publication(*, expected_head: str, tag: str):
     """What a crates.io publish needs, on the exact commit about to be tagged.
 
     The lockstep gate with the tag (plan S1.2: gwz-core's version equals the
@@ -600,14 +600,14 @@ def gate_release_publication(*, cargo_root: Path, expected_head: str, tag: str):
     re-asserts the exact clean tree around itself so the fence is the same.
     """
     require_exact_clean_release_tree(
-        cargo_root=cargo_root, expected_head=expected_head, phase="before"
+        expected_head=expected_head, phase="before"
     )
-    run([sys.executable, CRATE_VERSIONS, "--root", cargo_root, "--tag", tag], cwd=cargo_root)
-    order = read_publish_order(cargo_root=cargo_root)
+    run([sys.executable, CRATE_VERSIONS, "--root", REPO, "--tag", tag], cwd=REPO)
+    order = read_publish_order()
     product = read_package_version()
     internal = read_internal_version()
     expected = {
-        name: cargo_root
+        name: REPO
         / "target"
         / "package"
         / f"{name}-{product if name == 'gwz-core' else internal}.crate"
@@ -615,7 +615,7 @@ def gate_release_publication(*, cargo_root: Path, expected_head: str, tag: str):
     }
     for archive in expected.values():
         archive.unlink(missing_ok=True)
-    run(["cargo", "package", "--workspace", "--no-verify", "--locked"], cwd=cargo_root)
+    run(["cargo", "package", "--workspace", "--no-verify", "--locked"], cwd=REPO)
     missing = [name for name, archive in expected.items() if not archive.is_file()]
     if missing:
         fail(
@@ -626,16 +626,16 @@ def gate_release_publication(*, cargo_root: Path, expected_head: str, tag: str):
         )
     log(f"packaged {len(order)} publishable crate(s) in publish order: {', '.join(order)}")
     require_exact_clean_release_tree(
-        cargo_root=cargo_root, expected_head=expected_head, phase="after"
+        expected_head=expected_head, phase="after"
     )
 
 
 def finalize_new_release(
-    *, cargo_root: Path, expected_head: str, branch: str, tag: str, push: bool
+    *, expected_head: str, branch: str, tag: str, push: bool
 ):
     """Gate the exact immutable target immediately before tag publication."""
-    gate_exact_release_commit(cargo_root=cargo_root, expected_head=expected_head)
-    gate_release_publication(cargo_root=cargo_root, expected_head=expected_head, tag=tag)
+    gate_exact_release_commit(expected_head=expected_head)
+    gate_release_publication(expected_head=expected_head, tag=tag)
     ensure_tag(tag, expected_head)
     if push:
         push_release(branch, tag, expected_head=expected_head)
@@ -644,7 +644,7 @@ def finalize_new_release(
         log(f"  git -C {REPO} push origin {branch} {tag}")
 
 
-def run_gates(*, cargo_root: Path, skip_regen: bool, no_test: bool):
+def run_gates(*, skip_regen: bool, no_test: bool):
     if not skip_regen:
         if not REGEN.is_file():
             fail(f"protocol regen script not found at {REGEN}")
@@ -653,19 +653,19 @@ def run_gates(*, cargo_root: Path, skip_regen: bool, no_test: bool):
         # generated_protocol_is_current needs taut-proto even when --skip-regen-check.
         regen_python()
 
-    run_fmt_check(cargo_root=cargo_root)
-    assert_lock_current(cargo_root=cargo_root)
+    run_fmt_check()
+    assert_lock_current()
     # The lockstep line before anything expensive: a crate off the internal
     # 0.0.N line, an unversioned internal edge or a git dependency makes the
     # release unpublishable, and none of it needs a build to see (plan S1.2).
     # Without the tag here -- the tag is checked on the exact commit, once the
     # version bump has landed (gate_release_publication).
-    run([sys.executable, CRATE_VERSIONS, "--root", cargo_root], cwd=cargo_root)
-    run_checked_boundary_gates(cargo_root=cargo_root)
+    run([sys.executable, CRATE_VERSIONS, "--root", REPO], cwd=REPO)
+    run_checked_boundary_gates()
     test_env = cargo_env()
 
     if not no_test:
-        run([sys.executable, str(cargo_root / "scripts" / "run_tests.py")], cwd=cargo_root, env=test_env)
+        run([sys.executable, str(REPO / "scripts" / "run_tests.py")], cwd=REPO, env=test_env)
     else:
         log("skipping `cargo test`")
 
@@ -735,16 +735,14 @@ def main():
             )
         log(f"{tag} already exists at {args.branch} HEAD ({head[:10]}); release already cut")
 
-    cargo_root = REPO
     if release_already_cut:
-        gate_exact_release_commit(cargo_root=cargo_root, expected_head=head)
-        gate_release_publication(cargo_root=cargo_root, expected_head=head, tag=tag)
+        gate_exact_release_commit(expected_head=head)
+        gate_release_publication(expected_head=head, tag=tag)
         if args.push:
             push_release(args.branch, tag, expected_head=head)
         return
 
     run_gates(
-        cargo_root=cargo_root,
         skip_regen=args.skip_regen_check,
         no_test=args.no_test,
     )
@@ -757,9 +755,9 @@ def main():
         # (plan D2).
         internal = read_internal_version()
         bump_internal_version(internal, next_internal_version(internal))
-        refresh_cargo_lock(cargo_root=cargo_root)
+        refresh_cargo_lock()
         if not args.no_test:
-            run([sys.executable, str(cargo_root / "scripts" / "run_tests.py")], cwd=cargo_root, env=cargo_env())
+            run([sys.executable, str(REPO / "scripts" / "run_tests.py")], cwd=REPO, env=cargo_env())
         staged = [
             str(manifest.relative_to(REPO).as_posix()) for manifest in crate_manifests()
         ]
@@ -780,7 +778,6 @@ def main():
         log(f"{args.branch} already at version {version}; no new commit needed")
 
     finalize_new_release(
-        cargo_root=cargo_root,
         expected_head=head,
         branch=args.branch,
         tag=tag,

@@ -215,7 +215,7 @@ class PublishOrderTests(unittest.TestCase):
     """The order the packaging gate follows comes from the gate script."""
 
     def test_the_release_script_consumes_the_gate_s_publish_order(self) -> None:
-        order = release.read_publish_order(cargo_root=ROOT)
+        order = release.read_publish_order()
         self.assertEqual(14, len(order))
         self.assertEqual("gwz-core", order[-1])
         self.assertNotIn("gwz-local-testrepo", order)

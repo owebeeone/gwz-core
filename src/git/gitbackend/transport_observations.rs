@@ -131,6 +131,7 @@ impl TransportAttempt {
         match report.identity {
             Some(IdentityKind::Agent) => self.offered(crate::TransportCredentialMethod::Agent),
             Some(IdentityKind::KeyFile) => self.offered(crate::TransportCredentialMethod::File),
+            Some(IdentityKind::Helper) => self.offered(crate::TransportCredentialMethod::Helper),
             Some(IdentityKind::Password) => self.offered(crate::TransportCredentialMethod::Unknown),
             None => {}
         }

@@ -359,6 +359,7 @@ dependencies = [
  "cfg-if",
  "gwz-connect",
  "gwz-process",
+ "url",
 ]
 
 [[package]]

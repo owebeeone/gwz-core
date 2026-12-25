@@ -56,8 +56,9 @@ gwz-cli's `release` branch pins `gwz-core = "=X.Y.Z"` from crates.io, not the gi
 A full release goes out in this order:
 
 0. **gwz-crates and git2-rs**, only when a version of theirs that `Cargo.lock` names is not on
-   crates.io yet: run their `publish.yml` from `main`. A change to a published crate needs a new
-   version of it, or the release would build something else than was tested here.
+   crates.io yet: gwz-crates by its workflow `publish.yml`, git2-rs as its `RELEASE.md` says.
+   A change to a published crate needs a new version of it, or the release would build something
+   else than was tested here.
 1. **taut-shape**, only when gwz-core needs a change from it. gwz-core depends on `taut-shape`
    from crates.io, so that change is released from taut-shape-rs first.
 2. **gwz-core**: land on `main`, run `python scripts/release.py vX.Y.Z --push`, then publish the

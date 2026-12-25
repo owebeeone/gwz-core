@@ -1,5 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::artifact::{
     self, ArtifactSourceKind, DesiredRefArtifact, LockArtifact, ManifestArtifact, ManifestMember,
@@ -15,7 +15,8 @@ use crate::operation::{
     resolve_jobs, resolve_per_host,
 };
 use crate::workspace::{
-    MemberPath, WORKSPACE_MANIFEST, preflight_create_workspace, validate_member_path_set,
+    MemberPath, RUNTIME_DIR, WORKSPACE_MANIFEST, preflight_create_workspace,
+    validate_member_path_set,
 };
 
 use super::*;
@@ -120,8 +121,9 @@ where
             });
         }
 
+        let made = not_there_yet(services.filesystem(), &root);
         ensure_workspace_git_repo(backend, &root)?;
-        let _guard = WorkspaceMutatorLock::acquire_in(&services, &root)?;
+        let guard = WorkspaceMutatorLock::acquire_in(&services, &root)?;
         let mut lock = LockArtifact {
             schema: artifact::LOCK_SCHEMA.to_owned(),
             workspace_id,
@@ -244,7 +246,10 @@ where
         if let Some(error) = first_error.filter(|_| !incomplete) {
             // F2/Q6 reject-partial: a source failed mid-batch. Roll back this op's
             // fresh clones and write no manifest/lock — failed = nothing changed.
-            for path in &fresh_clone_paths {
+            // Nor may a repository stay behind that the same command would then take for
+            // a source.
+            drop(guard);
+            for path in fresh_clone_paths.iter().chain(&made) {
                 let _ = services.filesystem().remove_tree(path);
             }
             emitter.operation_finished();
@@ -280,6 +285,22 @@ where
             super::publication::attach_transport(backend, &mut response.response);
             response
         })
+}
+
+/// What init makes in `root` before the first source is there, as far as it is not there:
+/// `root` itself, or the repository and the runtime folder in it.
+fn not_there_yet(filesystem: &dyn FileSystem, root: &Path) -> Vec<PathBuf> {
+    let missing = |path: &PathBuf| {
+        let kind = filesystem.kind(path);
+        kind.is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+    };
+    let root = root.to_path_buf();
+    if missing(&root) {
+        return vec![root];
+    }
+    let mut inside = vec![root.join(".git"), root.join(RUNTIME_DIR)];
+    inside.retain(missing);
+    inside
 }
 
 pub(crate) fn desired_from_head(head: &GitHeadState) -> DesiredRefArtifact {

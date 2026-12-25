@@ -165,13 +165,13 @@ fn local_release_runs_checked_artifact_boundary_before_rust_tests() {
         .find("[sys.executable, CHECKED_ARTIFACT_BOUNDARY]")
         .expect("release gate invokes the boundary checker");
     let tests = release
-        .find("str(cargo_root / \"scripts\" / \"run_tests.py\")")
+        .find("str(REPO / \"scripts\" / \"run_tests.py\")")
         .expect("release gate invokes Rust tests");
     assert!(boundary < tests);
     assert!(!release.contains("CHECKED_ARTIFACT_BOUNDARY_TEST"));
     assert!(!release.contains("RELEASE_BOUNDARY_TEST"));
     assert!(release.contains("cargo\", \"clippy\", \"--all-targets\", \"--all-features"));
-    assert!(release.contains("test_env[\"CLIPPY_CONF_DIR\"] = str(cargo_root)"));
+    assert!(release.contains("test_env[\"CLIPPY_CONF_DIR\"] = str(REPO)"));
 }
 
 #[test]
@@ -186,7 +186,7 @@ fn local_release_cannot_skip_or_tag_a_commit_before_the_boundary_gate() {
         .find("def finalize_new_release(")
         .expect("release script has one new-tag finalizer");
     let exact_gate = release
-        .find("gate_exact_release_commit(cargo_root=cargo_root, expected_head=expected_head)")
+        .find("gate_exact_release_commit(expected_head=expected_head)")
         .expect("new-tag finalizer gates its exact target");
     let tag = release
         .find("ensure_tag(tag, expected_head)")

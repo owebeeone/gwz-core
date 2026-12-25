@@ -21,7 +21,7 @@ SPEC.loader.exec_module(release)
 class ReleaseBoundaryTest(unittest.TestCase):
     def test_release_checks_do_not_launch_mutation_suites(self) -> None:
         with mock.patch.object(release, "run") as run, mock.patch.object(release, "cargo_env", return_value={}):
-            release.run_checked_boundary_gates(cargo_root=release.REPO)
+            release.run_checked_boundary_gates()
         commands = [str(call.args[0]) for call in run.call_args_list]
         self.assertFalse(any("test_check_checked_artifact_boundaries" in command or
                              "test_v1_lifecycle_privacy_probe" in command
@@ -37,7 +37,6 @@ class ReleaseBoundaryTest(unittest.TestCase):
         self.assertNotIn("--no-clippy", result.stdout)
 
     def test_exact_release_gate_checks_sha_before_and_after_boundary(self) -> None:
-        cargo_root = Path("/tmp/exact-release-tree")
         expected = "a" * 40
         calls: list[tuple[str, ...]] = []
 
@@ -53,15 +52,13 @@ class ReleaseBoundaryTest(unittest.TestCase):
             mock.patch.object(release, "run", side_effect=fake_run),
             mock.patch.object(release, "run_checked_boundary_gates") as boundary,
         ):
-            release.gate_exact_release_commit(
-                cargo_root=cargo_root, expected_head=expected
-            )
+            release.gate_exact_release_commit(expected_head=expected)
 
         self.assertEqual(calls[0], ("git", "rev-parse", "HEAD"))
         self.assertEqual(calls[1], ("git", "status", "--porcelain"))
         self.assertEqual(calls[2], ("git", "rev-parse", "HEAD"))
         self.assertEqual(calls[3], ("git", "status", "--porcelain"))
-        boundary.assert_called_once_with(cargo_root=cargo_root)
+        boundary.assert_called_once_with()
 
     def test_exact_release_gate_rejects_wrong_sha_before_boundary(self) -> None:
         with (
@@ -73,9 +70,7 @@ class ReleaseBoundaryTest(unittest.TestCase):
             mock.patch.object(release, "run_checked_boundary_gates") as boundary,
             self.assertRaises(SystemExit),
         ):
-            release.gate_exact_release_commit(
-                cargo_root=release.REPO, expected_head="a" * 40
-            )
+            release.gate_exact_release_commit(expected_head="a" * 40)
         boundary.assert_not_called()
 
     def test_exact_release_gate_rejects_sha_drift_after_boundary(self) -> None:
@@ -94,10 +89,8 @@ class ReleaseBoundaryTest(unittest.TestCase):
             mock.patch.object(release, "run_checked_boundary_gates") as boundary,
             self.assertRaises(SystemExit),
         ):
-            release.gate_exact_release_commit(
-                cargo_root=release.REPO, expected_head=expected
-            )
-        boundary.assert_called_once_with(cargo_root=release.REPO)
+            release.gate_exact_release_commit(expected_head=expected)
+        boundary.assert_called_once_with()
 
     def test_new_tag_finalizer_always_gates_exact_target_before_tag_and_push(self) -> None:
         calls: list[str] = []
@@ -124,7 +117,6 @@ class ReleaseBoundaryTest(unittest.TestCase):
             ),
         ):
             release.finalize_new_release(
-                cargo_root=Path("/tmp/exact-release-tree"),
                 expected_head="a" * 40,
                 branch="main",
                 tag="v1.2.3",

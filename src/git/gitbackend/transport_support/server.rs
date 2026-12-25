@@ -15,6 +15,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gwz_connect::{CallContext, Connector, Shape};
+use gwz_credentials::is_certain;
 use gwz_git_url::{Address, Kind, Platform, Problem, parse};
 
 use super::{Git2Backend, go_on};
@@ -111,14 +112,6 @@ fn without_user(url: &str) -> Option<String> {
     let (server, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
     let (_, host) = server.rsplit_once('@')?;
     Some(format!("{scheme}://{host}{path}"))
-}
-
-/// Whether every program reads `host` as a host, and as this one. Of a name in other
-/// letters only the coded form is sure to be this one.
-fn is_certain(host: &str) -> bool {
-    let coded = || url::Host::parse(host).is_ok_and(|read| read.to_string().contains("xn--"));
-    !host.contains(|c: char| "/?#\\%@ ".contains(c) || c.is_control())
-        && (host.is_ascii() || coded())
 }
 
 /// Whether `host` is an IP number like 010.0.0.1 or 127.1. macOS begins the first one
@@ -290,8 +283,9 @@ impl Server {
         self.serve(&address);
         if address.over_ssh() && self.served.get().is_none() {
             return Err(self.refuse(
-                "the address needs SSH, which is not available here: GWZ does not know your home \
-                 folder, where it looks for known_hosts; set HOME",
+                "the address needs SSH, and this program has given GWZ no way to reach it; gwz and \
+                 gwz-py do so unless your home folder, where known_hosts is looked for, is not \
+                 known: then set HOME",
             ));
         }
         *self.address.borrow_mut() = Some(address);

@@ -160,6 +160,44 @@ pub(crate) fn init_rolls_back_fresh_clones_on_mid_batch_failure() {
         !temp.path().join("gwz.conf/gwz.lock.yml").is_file(),
         "no lock written on failed init"
     );
+    // Nor what init itself made, which the same command would take for a source.
+    let left: Vec<_> = std::fs::read_dir(temp.path()).unwrap().collect();
+    assert!(left.is_empty(), "{left:?}");
+}
+
+#[test]
+fn a_failed_init_removes_only_what_it_made() {
+    let temp = TempDir::new("init-leftovers");
+    let backend = Git2Backend::new();
+    let missing = temp.path().join("does-not-exist.git");
+    let init = |root: &Path| {
+        let request = crate::InitFromSourcesRequest {
+            meta: request_meta(),
+            workspace_root: root.to_string_lossy().into_owned(),
+            sources: vec![crate::SourceUrl {
+                url: missing.to_string_lossy().into_owned(),
+                path: Some("lib".to_owned()),
+                remote_name: None,
+                branch: None,
+            }],
+            target: None,
+            workspace_id: Some("ws_ops".to_owned()),
+        };
+        handle_init_from_sources(&backend, &call(), root, request, "op_init", &NullSink)
+            .unwrap_err();
+    };
+    let new = temp.path().join("new");
+    init(&new);
+    assert!(!new.exists());
+
+    let old = temp.path().join("old");
+    backend.create_repo(&old).unwrap();
+    std::fs::create_dir(old.join(".gwz")).unwrap();
+    std::fs::write(old.join(".gwz/mine"), "").unwrap();
+    std::fs::write(old.join("notes"), "").unwrap();
+    init(&old);
+    assert!(old.join(".git/HEAD").is_file());
+    assert!(old.join(".gwz/mine").is_file() && old.join("notes").is_file());
 }
 
 #[test]

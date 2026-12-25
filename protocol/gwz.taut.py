@@ -1092,11 +1092,12 @@ SCHEMA = schema(
     # How the connection of one call to a remote came about, and where its time went.
     # Added 2026-12-26 (gwz 1.1).
     TransportConnection=Msg(
-        # Whether it had served an earlier call.
+        # Whether it had served an earlier call. False too if no server was reached.
         reused=F(1, BOOL),
         # How many connections were tried for the call, the used one included.
         attempts=F(2, INT),
-        # Waiting for a place under the limit of connections to the host.
+        # Waiting for a place under the limit of connections to the host, and before
+        # another try.
         waiting_ms=F(3, INT),
         connecting_ms=F(4, INT),
         signing_in_ms=F(5, INT),
