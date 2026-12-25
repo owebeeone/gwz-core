@@ -5,7 +5,7 @@ use crate::test_backend::call;
 pub(crate) fn remote_credentials_support_ssh_agent_and_username_auth() {
     let ssh = remote_credential(
         &call(),
-        "ssh://github.com/example/repo.git",
+        Some("ssh://github.com/example/repo.git"),
         Some("git"),
         git2::CredentialType::SSH_KEY,
         CredentialHelperPolicy::Disabled,
@@ -16,7 +16,7 @@ pub(crate) fn remote_credentials_support_ssh_agent_and_username_auth() {
 
     let username = remote_credential(
         &call(),
-        "ssh://github.com/example/repo.git",
+        Some("ssh://github.com/example/repo.git"),
         None,
         git2::CredentialType::USERNAME,
         CredentialHelperPolicy::Disabled,
@@ -28,7 +28,7 @@ pub(crate) fn remote_credentials_support_ssh_agent_and_username_auth() {
     // The caller has more to offer then, on Windows.
     let unusable = remote_credential(
         &call(),
-        "https://github.com/example/repo.git",
+        Some("https://github.com/example/repo.git"),
         None,
         git2::CredentialType::DEFAULT,
         CredentialHelperPolicy::AllowConfigured,

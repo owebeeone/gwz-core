@@ -114,7 +114,7 @@ fn ssh_credential_callback_gives_up_after_one_agent_attempt() {
     let mut attempts = 0u32;
     let first = remote_credential(
         &call(),
-        "ssh://git@example.invalid/x.git",
+        Some("ssh://git@example.invalid/x.git"),
         Some("git"),
         git2::CredentialType::SSH_KEY,
         CredentialHelperPolicy::Disabled,
@@ -123,7 +123,7 @@ fn ssh_credential_callback_gives_up_after_one_agent_attempt() {
     assert!(first.is_ok(), "first ssh-key request offers the agent");
     let second = remote_credential(
         &call(),
-        "ssh://git@example.invalid/x.git",
+        Some("ssh://git@example.invalid/x.git"),
         Some("git"),
         git2::CredentialType::SSH_KEY,
         CredentialHelperPolicy::Disabled,
@@ -137,7 +137,7 @@ fn ssh_credential_callback_gives_up_after_one_agent_attempt() {
     let mut username_attempts = 0u32;
     let _ = remote_credential(
         &call(),
-        "ssh://git@example.invalid/x.git",
+        Some("ssh://git@example.invalid/x.git"),
         None,
         git2::CredentialType::USERNAME,
         CredentialHelperPolicy::Disabled,

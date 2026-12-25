@@ -1,7 +1,6 @@
 use super::repository_support::{open_repo, pin_creation_time_filter_neutralization};
 use super::transport_support::{
-    Server, fetch_options_with_progress, identity, reaching, remote_fetch_options,
-    remote_push_options,
+    fetch_options_with_progress, identity, reaching, remote_fetch_options, remote_push_options,
 };
 use super::*;
 use gwz_connect::CallContext;
@@ -35,7 +34,7 @@ pub(in crate::git) fn clone_repo_named(
         let mut checkout = git2::build::CheckoutBuilder::new();
         checkout.disable_filters(true);
         let mut builder = git2::build::RepoBuilder::new();
-        builder.remote_create(creating(server, remote));
+        builder.remote_create(|repo, _default_name, url| server.create(repo, remote, url));
         builder.with_checkout(checkout);
         builder.fetch_options(fetch_options_with_progress(
             call,
@@ -45,7 +44,11 @@ pub(in crate::git) fn clone_repo_named(
             server,
             Some(progress),
         ));
-        builder.clone(url, path)
+        let repo = builder.clone(url, path)?;
+        if server.elsewhere {
+            repo.remote_set_url(remote, url)?;
+        }
+        Ok(repo)
     })
     .map_err(|error| attempt.failed(error))?;
     attempt.succeeded();
@@ -54,24 +57,6 @@ pub(in crate::git) fn clone_repo_named(
         path: path.to_path_buf(),
         head: backend.head(path)?,
     })
-}
-
-/// Makes the remote of a clone, whose address the user's settings may change.
-fn creating<'a>(
-    server: &Server,
-    name: &'a str,
-) -> impl for<'repo> FnMut(
-    &'repo git2::Repository,
-    &str,
-    &str,
-) -> Result<git2::Remote<'repo>, git2::Error>
-+ 'a {
-    let server = server.clone();
-    move |repo, _default_name, url| {
-        let remote = repo.remote(name, url)?;
-        server.set(remote.url()?)?;
-        Ok(remote)
-    }
 }
 
 pub(in crate::git) fn fetch(
@@ -95,10 +80,12 @@ pub(in crate::git) fn fetch(
         crate::TransportOperation::Fetch,
         identity.as_ref(),
     );
-    reaching(call, Some(&url), |server| {
+    reaching(call, Some((&repo, &url)), |server| {
         let attempt = Some(attempt.clone());
         let mut options = remote_fetch_options(call, backend, identity.clone(), attempt, server);
-        remote_handle.fetch(&[] as &[&str], Some(&mut options), Some("gwz fetch"))
+        let mut unsigned = server.unsigned(&repo, &remote_handle, &url)?;
+        let remote = unsigned.as_mut().map_or(&mut remote_handle, |(_, it)| it);
+        remote.fetch(&[] as &[&str], Some(&mut options), Some("gwz fetch"))
     })
     .map_err(|error| attempt.failed(error))?;
     attempt.succeeded();
@@ -130,10 +117,12 @@ pub(in crate::git) fn tag_fetch(
         crate::TransportOperation::Fetch,
         identity.as_ref(),
     );
-    reaching(call, Some(&url), |server| {
+    reaching(call, Some((&repo, &url)), |server| {
         let attempt = Some(attempt.clone());
         let mut options = remote_fetch_options(call, backend, identity.clone(), attempt, server);
-        remote_handle.fetch(&[refspec], Some(&mut options), Some("gwz tag fetch"))
+        let mut unsigned = server.unsigned(&repo, &remote_handle, &url)?;
+        let remote = unsigned.as_mut().map_or(&mut remote_handle, |(_, it)| it);
+        remote.fetch(&[refspec], Some(&mut options), Some("gwz tag fetch"))
     })
     .map_err(|error| attempt.failed(error))?;
     attempt.succeeded();
@@ -162,7 +151,7 @@ pub(in crate::git) fn ls_remote(
         crate::TransportOperation::ReadAdvertisement,
         identity.as_ref(),
     );
-    advertised_refs(backend, call, &mut remote_handle, identity, attempt)
+    advertised_refs(backend, call, &repo, &mut remote_handle, identity, attempt)
 }
 
 pub(in crate::git) fn ls_remote_url(
@@ -184,28 +173,31 @@ pub(in crate::git) fn ls_remote_url(
         crate::TransportOperation::ReadAdvertisement,
         identity.as_ref(),
     );
-    advertised_refs(backend, call, &mut remote, identity, attempt)
+    advertised_refs(backend, call, &repo, &mut remote, identity, attempt)
 }
 
-fn advertised_refs(
+fn advertised_refs<'repo>(
     backend: &Git2Backend,
     call: &CallContext,
-    remote_handle: &mut git2::Remote<'_>,
+    repo: &'repo git2::Repository,
+    remote_handle: &mut git2::Remote<'repo>,
     identity: Option<identity::SelectedIdentity>,
     attempt: super::transport_observations::TransportAttempt,
 ) -> ModelResult<Vec<GitRemoteRef>> {
     let url = remote_handle.url().map_err(git_error)?.to_owned();
-    let refs = reaching(call, Some(&url), |server| {
+    let refs = reaching(call, Some((repo, &url)), |server| {
         let attempt = Some(attempt.clone());
         let mut options = remote_fetch_options(call, backend, identity.clone(), attempt, server);
         // `connect_auth` cannot be told which redirects to follow. This lists the
         // refs as it does, and fetches nothing: a refspec that only leaves out
         // matches no ref.
         options.download_tags(git2::AutotagOption::None);
-        let refs = remote_handle
+        let mut unsigned = server.unsigned(repo, remote_handle, &url)?;
+        let remote = unsigned.as_mut().map_or(&mut *remote_handle, |(_, it)| it);
+        let refs = remote
             .download(&["^refs/none"], Some(&mut options))
             .and_then(|()| {
-                let heads = remote_handle.list()?.iter();
+                let heads = remote.list()?.iter();
                 Ok(heads
                     .map(|head| GitRemoteRef {
                         name: head.name().to_owned(),
@@ -213,7 +205,7 @@ fn advertised_refs(
                     })
                     .collect())
             });
-        let _ = remote_handle.disconnect();
+        let _ = remote.disconnect();
         refs
     })
     .map_err(|error| attempt.failed(error))?;
@@ -479,11 +471,11 @@ pub(in crate::git) fn push_prepared(
     perform_push(backend, call, &repo, &mut remote_handle, path, plan)
 }
 
-fn perform_push(
+fn perform_push<'repo>(
     backend: &Git2Backend,
     call: &CallContext,
-    repo: &git2::Repository,
-    remote_handle: &mut git2::Remote<'_>,
+    repo: &'repo git2::Repository,
+    remote_handle: &mut git2::Remote<'repo>,
     path: &Path,
     plan: &GitPreparedPush,
 ) -> ModelResult<GitPushResult> {
@@ -509,13 +501,13 @@ fn perform_push(
     let url = pushed_through.pushurl().map_err(git_error)?;
     let url = url.unwrap_or(pushed_through.url().map_err(git_error)?);
     let url = url.to_owned();
-    reaching(call, Some(&url), |server| {
+    reaching(call, Some((repo, &url)), |server| {
         let (identity, attempt) = (identity.clone(), Some(attempt.clone()));
         let mut options = remote_push_options(call, backend, identity, attempt, server, &report);
-        match local_push_remote.as_mut() {
-            Some(anonymous) => anonymous.push(&plan.refspecs, Some(&mut options)),
-            None => remote_handle.push(&plan.refspecs, Some(&mut options)),
-        }
+        let remote = local_push_remote.as_mut().unwrap_or(&mut *remote_handle);
+        let mut unsigned = server.unsigned(repo, remote, &url)?;
+        let remote = unsigned.as_mut().map_or(remote, |(_, it)| it);
+        remote.push(&plan.refspecs, Some(&mut options))
     })
     .map_err(|error| attempt.failed(error))?;
     if local_push_remote.is_some() {
@@ -724,7 +716,7 @@ pub(in crate::git) fn read_remote_file(
         let options = remote_fetch_options(call, backend, identity.clone(), attempt, server);
         let mut builder = git2::build::RepoBuilder::new();
         builder.bare(true);
-        builder.remote_create(creating(server, "origin"));
+        builder.remote_create(|repo, name, url| server.create(repo, name, url));
         builder.fetch_options(options);
         builder.clone(url, &scratch.path().join("probe.git"))
     })

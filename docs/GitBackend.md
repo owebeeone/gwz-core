@@ -36,9 +36,11 @@ which is useful for tests or hosts that want credential prompts to fail fast.
 cancel: `cancel` ends a running `git commit` or `git tag` with its hooks and
 signer, and the call reports `cancelled`. libgit2 is stopped by the `CallContext`,
 but not while it waits for a server: the call then returns when libgit2 does. A host
-that would rather end its process than wait adds `.ending_process_with(end)`: a cancel
-then calls `end` if libgit2 is at work with a remote, unless each such call is only
-waiting for a credential helper, which the cancel ends.
+that would rather end its process than wait adds `.ending_process_with(end, interrupted)`:
+a cancel then calls `end` if libgit2 is at work with a remote, unless each such call is
+only waiting for a credential helper, which the cancel ends. `interrupted` tells whether a
+signal has come that the host has not yet turned into a cancel: if a call to a remote then
+fails, `end` is called too.
 `terminal` is the host's one `git::SharedTerminal`: programs that may ask the
 user something run one at a time. A host that a script runs in the background
 gives `None`, for the terminal is then the script's; a hook or a signer that asks

@@ -5,7 +5,7 @@ use crate::test_backend::call;
 pub(crate) fn remote_credentials_reject_plaintext_auth_when_helpers_are_disabled() {
     let result = remote_credential(
         &call(),
-        "https://github.com/example/repo.git",
+        Some("https://github.com/example/repo.git"),
         None,
         git2::CredentialType::USER_PASS_PLAINTEXT,
         CredentialHelperPolicy::Disabled,

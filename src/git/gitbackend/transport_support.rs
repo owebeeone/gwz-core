@@ -270,10 +270,10 @@ pub(crate) fn remote_callbacks<'a>(
         } else {
             // A cancel ends a helper, and so this call too.
             drop(working.take());
-            let address = server.asking(url, username_from_url).unwrap_or_default();
+            let address = server.asking(url, username_from_url);
             let credential = remote_credential(
                 &watched,
-                &address,
+                address.as_deref(),
                 username_from_url,
                 allowed_types,
                 helpers,
@@ -345,9 +345,10 @@ pub(crate) fn explicit_credential(
     ))
 }
 
+/// `url` is what a credential helper is asked about; see [`Server::asking`].
 pub(crate) fn remote_credential(
     call: &CallContext,
-    url: &str,
+    url: Option<&str>,
     username_from_url: Option<&str>,
     allowed_types: git2::CredentialType,
     credential_helpers: CredentialHelperPolicy,
@@ -394,6 +395,14 @@ pub(crate) fn remote_credential(
     if allowed_types.is_user_pass_plaintext()
         && credential_helpers == CredentialHelperPolicy::AllowConfigured
     {
+        let Some(url) = url else {
+            return Err(git2::Error::new(
+                git2::ErrorCode::Auth,
+                git2::ErrorClass::Callback,
+                "the server asks for a user name and password, but the address can be read in \
+                 more than one way, so no credential helper is asked",
+            ));
+        };
         match helper_credential(call, url, username_from_url, HELPER_LIMIT) {
             Ok(credential) => return Ok(credential),
             Err(error) => unanswered = error,

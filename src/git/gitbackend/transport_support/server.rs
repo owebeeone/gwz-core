@@ -6,9 +6,10 @@
 //! all before the last slash. On Windows it gets the address as configured
 //! (`transports/winhttp.c`), and an answer given before the redirect goes along on
 //! every system. So a call that may sign in follows redirects on its own host
-//! only, and one that is led elsewhere is made again and signs in to nobody.
+//! only, and one that is led elsewhere is made again and signs in to nobody, with
+//! no user name or password in its address either.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gwz_connect::CallContext;
@@ -25,34 +26,54 @@ pub(crate) struct Server {
     /// Why the address may not be used. git2 loses the error of the function that
     /// makes the remote of a clone.
     problem: Rc<RefCell<Option<String>>>,
+    /// Whether the settings allow a redirect to another host.
+    may_leave: Rc<Cell<bool>>,
     /// Whether redirects lead away from that address.
-    pub(super) elsewhere: bool,
+    pub(crate) elsewhere: bool,
 }
 
-/// Runs `work`, a libgit2 call to `url`, or to the address it sets itself. It must
-/// use the [`redirects`](Server::redirects) of the server that it is given.
+/// Runs `work`, a libgit2 call to an address from a repository, or to the one it
+/// sets itself. It must use the [`redirects`](Server::redirects) of the server that
+/// it is given, and its [`unsigned`](Server::unsigned) remote or address.
 pub(crate) fn reaching<T>(
     call: &CallContext,
-    url: Option<&str>,
+    address: Option<(&git2::Repository, &str)>,
     mut work: impl FnMut(&Server) -> Result<T, git2::Error>,
 ) -> Result<T, git2::Error> {
     let mut server = Server::default();
-    if let Some(url) = url {
-        server.set(url)?;
+    if let Some((repo, url)) = address {
+        server.set(repo, url)?;
     }
-    match work(&server) {
-        // libgit2 follows only the first request, so nothing has been done yet.
-        Err(error) if leads_elsewhere(&error) => {
-            go_on(call)?;
-            server.elsewhere = true;
-            work(&server)
-        }
-        Err(error) => Err(match server.problem.take() {
-            Some(problem) => refused(&problem),
-            None => error,
-        }),
-        result => result,
+    let mut result = work(&server);
+    // libgit2 follows only the first request, so nothing has been done yet.
+    if server.may_leave.get() && result.as_ref().err().is_some_and(leads_elsewhere) {
+        go_on(call)?;
+        server.elsewhere = true;
+        result = work(&server);
     }
+    result.map_err(|error| match server.problem.take() {
+        Some(problem) => refused(&problem),
+        None => error,
+    })
+}
+
+/// As libgit2 reads the setting where it is not told (`remote.c`,
+/// `lookup_redirect_config`). A value that it cannot read is a no.
+fn may_leave(repo: &git2::Repository) -> Result<bool, git2::Error> {
+    match repo.config()?.get_string("http.followRedirects") {
+        Ok(value) if value.eq_ignore_ascii_case("initial") => Ok(true),
+        Ok(value) => Ok(git2::Config::parse_bool(value).unwrap_or(false)),
+        Err(error) if error.code() == git2::ErrorCode::NotFound => Ok(true),
+        Err(error) => Err(error),
+    }
+}
+
+/// `url` without its user name and password, if it holds any.
+fn without_user(url: &str) -> Option<String> {
+    let (scheme, rest) = url.split_once("://")?;
+    let (server, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+    let (_, host) = server.rsplit_once('@')?;
+    Some(format!("{scheme}://{host}{path}"))
 }
 
 fn refused(problem: &str) -> git2::Error {
@@ -69,9 +90,72 @@ impl Server {
         }
     }
 
-    /// Takes the address that libgit2 will contact. One whose host libgit2 and
-    /// gwz-git-url could read differently is refused.
-    pub(crate) fn set(&self, url: &str) -> Result<(), git2::Error> {
+    /// The remote to use for `remote` and its address `url`, if it is another one: a
+    /// call that is led elsewhere uses the address without its user name and password.
+    /// The settings for that are in the folder. Only `repo` sees them, and what is
+    /// written to the settings of `repo` afterwards is lost with the folder.
+    pub(crate) fn unsigned<'repo>(
+        &self,
+        repo: &'repo git2::Repository,
+        remote: &git2::Remote<'_>,
+        url: &str,
+    ) -> Result<Option<(tempfile::TempDir, git2::Remote<'repo>)>, git2::Error> {
+        let Some(url) = without_user(url).filter(|_| self.elsewhere) else {
+            return Ok(None);
+        };
+        let folder = tempfile::tempdir().map_err(|error| {
+            let text = format!("cannot make a temporary folder: {error}");
+            git2::Error::from_str(&text)
+        })?;
+        let file = folder.path().join("config");
+        let mut settings = git2::Config::open(&file)?;
+        // The user's own rules must not put them back: the longest one applies.
+        for rule in ["insteadOf", "pushInsteadOf"] {
+            settings.set_str(&format!("url.{url}.{rule}"), &url)?;
+        }
+        let name = remote.name()?;
+        if let Some(name) = name {
+            for key in ["url", "pushurl"] {
+                settings.set_str(&format!("remote.{name}.{key}"), &url)?;
+            }
+        }
+        let level = git2::ConfigLevel::App;
+        repo.config()?.add_file(&file, level, true)?;
+        let unsigned = match name {
+            Some(name) => repo.find_remote(name),
+            None => repo.remote_anonymous(&url),
+        }?;
+        Ok(Some((folder, unsigned)))
+    }
+
+    /// Makes the remote of a clone, whose address the user's settings may change.
+    /// After a call that is led elsewhere, its address must be set once more.
+    pub(crate) fn create<'repo>(
+        &self,
+        repo: &'repo git2::Repository,
+        name: &str,
+        url: &str,
+    ) -> Result<git2::Remote<'repo>, git2::Error> {
+        let remote = repo.remote(name, url)?;
+        self.set(repo, remote.url()?)?;
+        let Some(url) = without_user(remote.url()?).filter(|_| self.elsewhere) else {
+            return Ok(remote);
+        };
+        repo.remote_set_url(name, &url)?;
+        let remote = repo.find_remote(name)?;
+        if remote.url()? != url {
+            let problem = "the address leads to another host, and the settings add a user \
+                           name to it; use the address of that host";
+            *self.problem.borrow_mut() = Some(problem.to_owned());
+            return Err(refused(problem));
+        }
+        Ok(remote)
+    }
+
+    /// Takes the address that libgit2 will contact for `repo`. One whose host
+    /// libgit2 and gwz-git-url could read differently is refused.
+    pub(crate) fn set(&self, repo: &git2::Repository, url: &str) -> Result<(), git2::Error> {
+        self.may_leave.set(may_leave(repo)?);
         let address = parse(url, Platform::native());
         let rest = ["http://", "https://"].into_iter().find_map(|scheme| {
             let start = url.get(..scheme.len())?;
