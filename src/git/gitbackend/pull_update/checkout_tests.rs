@@ -6,7 +6,7 @@ use std::fs;
 
 use crate::git::tests::{TempDir, commit_file, run_git};
 
-use super::checkout::keeping_strategy;
+use super::checkout::{checkout_with, keeping_strategy, rebase_with};
 use super::*;
 
 /// `main` at A (`f.txt`), a branch `feature` one commit ahead that adds `out.txt` (and,
@@ -224,6 +224,51 @@ fn pull_rebase_keeps_what_appears_in_a_directory_a_replayed_commit_makes_a_file(
     late.assert_content_kept();
     let error = result.err().unwrap();
     assert_eq!(error.code(), git2::ErrorCode::Conflict, "{error}");
+}
+
+cfg_if::cfg_if! {
+    if #[cfg(unix)] {
+        /// A checkout that finds `d` turned into a link to `outside` as soon as the
+        /// directory `d` is gone, which is before it writes the file `d`.
+        fn checkout_that_meets_a_link(
+            repo: &Path,
+            outside: &Path,
+        ) -> git2::build::CheckoutBuilder<'static> {
+            fs::write(outside, "precious\n").unwrap();
+            let (link, outside) = (repo.join("d"), outside.to_owned());
+            let mut checkout = git2::build::CheckoutBuilder::new();
+            checkout.safe().progress(move |_, _, _| {
+                if link.symlink_metadata().is_err() {
+                    std::os::unix::fs::symlink(&outside, &link).unwrap();
+                }
+            });
+            checkout
+        }
+
+        #[test]
+        fn pull_does_not_write_through_a_link_that_appears_where_a_directory_was() {
+            for rebase in [false, true] {
+                let late = late_content("late-link");
+                let outside = late.repo.with_file_name("outside");
+                let mut checkout = checkout_that_meets_a_link(&late.repo, &outside);
+                let repo = git2::Repository::open(&late.repo).unwrap();
+                let target = git2::Oid::from_str(&late.target).unwrap();
+                let object = repo.find_object(target, None).unwrap();
+                let strategy = keeping_strategy(&repo, &object.peel_to_tree().unwrap()).unwrap();
+
+                let result = if rebase {
+                    let upstream = repo.find_annotated_commit(target).unwrap();
+                    rebase_with(&repo, &upstream, checkout, strategy).map(drop)
+                } else {
+                    checkout_with(&repo, &object, &mut checkout, strategy)
+                };
+
+                assert_eq!(fs::read_to_string(&outside).unwrap(), "precious\n");
+                assert!(late.repo.join("d").is_symlink(), "the link was not in the way");
+                result.unwrap_err();
+            }
+        }
+    }
 }
 
 /// A rename by letter case alone, with nothing else changed, still lands under

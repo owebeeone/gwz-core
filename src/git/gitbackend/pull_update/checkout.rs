@@ -12,6 +12,19 @@ use libgit2_sys::git_checkout_options;
 /// 0.18 names no constant.
 const GIT_CHECKOUT_DONT_REMOVE_EXISTING: u32 = 1 << 22;
 
+cfg_if::cfg_if! {
+    if #[cfg(unix)] {
+        /// How a checkout opens the files it writes: libgit2's own flags, and never through
+        /// a symbolic link. Where nothing is removed first, a link that has just appeared
+        /// would lead the write to a file outside the repository.
+        const FILE_OPEN_FLAGS: i32 =
+            libc::O_CREAT | libc::O_TRUNC | libc::O_WRONLY | libc::O_NOFOLLOW;
+    } else {
+        /// Zero is libgit2's own choice; its `open` on Windows knows no flag for links.
+        const FILE_OPEN_FLAGS: i32 = 0;
+    }
+}
+
 /// Check `object` out over the worktree as pull does: nothing that is not tracked is
 /// overwritten or removed.
 pub(in crate::git::gitbackend) fn checkout_keeping(
@@ -28,17 +41,29 @@ pub(in crate::git::gitbackend) fn rebase_keeping<'repo>(
     upstream: &git2::AnnotatedCommit<'_>,
 ) -> Result<git2::Rebase<'repo>, git2::Error> {
     let strategy = keeping_strategy(repo, &repo.find_commit(upstream.id())?.tree()?)?;
+    rebase_with(repo, upstream, pull_checkout(), strategy)
+}
+
+/// `git_rebase_init` with `strategy` added to the flags `checkout` sets.
+pub(super) fn rebase_with<'repo>(
+    repo: &'repo git2::Repository,
+    upstream: &git2::AnnotatedCommit<'_>,
+    checkout: git2::build::CheckoutBuilder<'_>,
+    strategy: u32,
+) -> Result<git2::Rebase<'repo>, git2::Error> {
     let mut options = git2::RebaseOptions::new();
-    options.checkout_options(pull_checkout());
+    options.checkout_options(checkout);
     let mut rebase = std::ptr::null_mut();
     // SAFETY: `options` owns everything the copied struct points at and outlives the
-    // call, in which libgit2 copies the struct; pull's checkout options point at nothing.
+    // call, in which libgit2 copies the struct. libgit2 uses the copy for later steps too, so
+    // `checkout` must point at nothing that ends with this call, as pull's does not.
     // `repo` and `upstream` are live handles of the same repository, and the null branch
     // and onto mean HEAD and `upstream`. On success the rebase is a new handle, owned by
     // the returned value, that borrows `repo`.
     unsafe {
         let mut raw = std::ptr::read(options.raw());
         raw.checkout_options.checkout_strategy |= strategy;
+        raw.checkout_options.file_open_flags = FILE_OPEN_FLAGS;
         let code = libgit2_sys::git_rebase_init(
             &mut rebase,
             repo.raw(),
@@ -125,6 +150,7 @@ pub(super) fn checkout_with(
         let options = options.assume_init_mut();
         builder.configure(options);
         options.checkout_strategy |= strategy;
+        options.file_open_flags = FILE_OPEN_FLAGS;
         libgit2_sys::git_checkout_tree(repo.raw(), object.raw(), options)
     };
     if code < 0 {
