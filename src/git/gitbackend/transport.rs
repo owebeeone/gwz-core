@@ -5,6 +5,7 @@ use super::transport_support::{
 };
 use super::*;
 use gwz_git_url::{Kind, Platform, Problem, parse};
+use gwz_process::Program;
 
 pub(super) fn clone_repo(
     backend: &Git2Backend,
@@ -292,7 +293,7 @@ fn admitted_local_peer(url: &str) -> ModelResult<String> {
 }
 
 pub(super) fn fetch_anonymous(
-    _backend: &Git2Backend,
+    backend: &Git2Backend,
     path: &Path,
     url: &str,
     refspecs: &[&str],
@@ -325,7 +326,7 @@ pub(super) fn fetch_anonymous(
         // workspace that contains them.  Keep libgit2 as the normal path;
         // use Git only for that library defect.
         if error.message() == "object is not a committish" {
-            fetch_anonymous_with_git(path, &peer, refspecs)?;
+            fetch_anonymous_with_git(backend, path, &peer, refspecs)?;
         } else {
             return Err(git_error(error));
         }
@@ -335,8 +336,13 @@ pub(super) fn fetch_anonymous(
     })
 }
 
-fn fetch_anonymous_with_git(path: &Path, peer: &str, refspecs: &[&str]) -> ModelResult<()> {
-    let output = std::process::Command::new("git")
+fn fetch_anonymous_with_git(
+    backend: &Git2Backend,
+    path: &Path,
+    peer: &str,
+    refspecs: &[&str],
+) -> ModelResult<()> {
+    let command = Program::new("git")
         .current_dir(path)
         .arg("-C")
         .arg(path)
@@ -344,14 +350,8 @@ fn fetch_anonymous_with_git(path: &Path, peer: &str, refspecs: &[&str]) -> Model
         .arg("--no-write-fetch-head")
         .arg("--no-tags")
         .arg(peer)
-        .args(refspecs)
-        .output()
-        .map_err(|error| {
-            ModelError::new(
-                ErrorCode::GitCommandFailed,
-                format!("failed to run Git local import fallback: {error}"),
-            )
-        })?;
+        .args(refspecs);
+    let output = backend.programs.run("Git local import fallback", command)?;
     if output.status.success() {
         return Ok(());
     }

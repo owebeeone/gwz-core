@@ -3,6 +3,7 @@ use super::repository_support::{
     pin_creation_time_filter_neutralization,
 };
 use super::*;
+use gwz_process::Program;
 
 pub(super) fn is_repository(_backend: &Git2Backend, path: &Path) -> ModelResult<bool> {
     match git2::Repository::open(path) {
@@ -297,19 +298,16 @@ pub(super) fn commit(
     // AD1 CLI fallback: run porcelain `git commit` so hooks / signing / committer
     // config are honored (libgit2's commit honors none of them).
     let before = backend.head(path)?.commit;
-    let mut command = std::process::Command::new("git");
     // The child's directory is explicit: it never inherits the host's.
-    command.current_dir(path).arg("-C").arg(path).arg("commit");
-    if all {
-        command.arg("-a");
-    }
-    command.arg("-m").arg(message);
-    let output = command.output().map_err(|err| {
-        ModelError::new(
-            ErrorCode::GitCommandFailed,
-            format!("failed to run git commit: {err}"),
-        )
-    })?;
+    let command = Program::new("git")
+        .current_dir(path)
+        .arg("-C")
+        .arg(path)
+        .arg("commit")
+        .args(all.then_some("-a"))
+        .arg("-m")
+        .arg(message);
+    let output = backend.programs.run_on_terminal("git commit", command)?;
     if !output.status.success() {
         return Err(ModelError::new(
             ErrorCode::GitCommandFailed,

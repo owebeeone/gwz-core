@@ -65,6 +65,7 @@ gwz-git-url = { path = "../gwz-crates/crates/gwz-git-url", version = "0.1.0" }
 gwz-history-check = { path = "crates/history-check", version = "0.0.11" }
 gwz-local-disposal = { path = "crates/local-disposal", version = "0.0.11" }
 gwz-local-import = { path = "crates/local-import", version = "0.0.11" }
+gwz-process = { path = "../gwz-crates/crates/gwz-process", version = "0.1.0" }
 gwz-refcopy = { path = "crates/refcopy", version = "0.0.11" }
 gwz-repo-contract = { path = "crates/repo-contract", version = "0.0.11" }
 gwz-repo-factory = { path = "crates/repo-factory", version = "0.0.11" }

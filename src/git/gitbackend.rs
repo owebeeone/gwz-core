@@ -211,6 +211,7 @@ impl GitBackend for Git2Backend {
             transport_support::identity::Selection::from_options(start, options.unwrap_or(&empty))?;
         identities.validate_files()?;
         Ok(Some(Self {
+            programs: self.programs.clone(),
             filesystem: self.filesystem.clone(),
             credential_helpers: self.credential_helpers,
             identities,

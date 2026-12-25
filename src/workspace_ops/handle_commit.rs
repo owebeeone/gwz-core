@@ -24,6 +24,8 @@ use super::*;
 /// capture-style, and persists no marker artifact (the message trailers, which is what
 /// `gwz log` coalesces on, are still written on every commit). Members are hidden via
 /// `.git/info/exclude`, not tracked. Nothing commit-able anywhere is a success no-op.
+///
+/// A failure part-way through leaves the commits already made, and its error names them.
 pub fn handle_commit<B>(
     backend: &B,
     start: &Path,
@@ -33,8 +35,64 @@ pub fn handle_commit<B>(
 where
     B: GitBackend + MergeAuthorityBackend,
 {
+    let mut done = CommitsDone::default();
+    let result = commit_targets(backend, start, request, operation_id.into(), &mut done);
+    result.map_err(|error| done.named_in(error))
+}
+
+/// The commits one `gwz commit` has made.
+#[derive(Default)]
+struct CommitsDone {
+    /// Member paths, and "the workspace root".
+    names: Vec<String>,
+    /// Whether a member has a commit that the lock does not record yet.
+    lock_is_behind: bool,
+}
+
+impl CommitsDone {
+    fn commit<B: GitBackend>(
+        &mut self,
+        backend: &B,
+        path: &Path,
+        name: &str,
+        message: &str,
+        all: bool,
+    ) -> ModelResult<crate::git::GitCommitResult> {
+        let before = backend.head(path)?.commit;
+        let result = backend.commit(path, message, all);
+        // Git can fail after it has committed, as when it is stopped in a
+        // post-commit hook.
+        if result.is_ok() || backend.head(path).is_ok_and(|head| head.commit != before) {
+            self.names.push(name.to_owned());
+        }
+        result
+    }
+
+    fn named_in(self, mut error: ModelError) -> ModelError {
+        if !self.names.is_empty() {
+            let names = self.names.join(", ");
+            error.message += &format!("\nAlready committed: {names}.");
+            if self.lock_is_behind {
+                error.message += " The workspace lock was not updated; \
+                                  run `gwz capture` to record these commits in it.";
+            }
+        }
+        error
+    }
+}
+
+fn commit_targets<B>(
+    backend: &B,
+    start: &Path,
+    request: crate::CommitRequest,
+    operation_id: String,
+    done: &mut CommitsDone,
+) -> ModelResult<crate::CommitResponse>
+where
+    B: GitBackend + MergeAuthorityBackend,
+{
     let start = invocation_start(start, &request.meta)?;
-    let context = OperationRequest::Commit(request.clone()).context(operation_id.into())?;
+    let context = OperationRequest::Commit(request.clone()).context(operation_id)?;
     let services = crate::operation_context::OperationServices::for_merge(backend);
     let access = acquire_workspace_mutation_guard_for_request_in(
         &services,
@@ -183,7 +241,9 @@ where
             .find(|member| &member.id == member_id)
             .ok_or_else(|| ModelError::new(ErrorCode::MemberNotFound, "member not found"))?;
         let member_root = root.join(&member.path);
-        backend.commit(&member_root, &commit_message, all)?;
+        let result = done.commit(backend, &member_root, &member.path, &commit_message, all);
+        done.lock_is_behind = !done.names.is_empty();
+        result?;
         committed_members.push(member_id.clone());
     }
     let committed_member = !committed_members.is_empty();
@@ -252,12 +312,14 @@ where
         )?;
     }
 
+    done.lock_is_behind = false;
+
     // Commit the root last. This covers both the lock update from member commits
     // and ordinary root-only staged changes. Marker-enabled commits that include the root
     // force a root metadata commit so the marker is not left pending. When the root is not
     // selected the lock update stays staged in the root index, capture-style.
     let root_commit = if commit_root {
-        Some(backend.commit(&root, &commit_message, all)?)
+        Some(done.commit(backend, &root, "the workspace root", &commit_message, all)?)
     } else {
         None
     };

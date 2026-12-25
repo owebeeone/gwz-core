@@ -1,44 +1,51 @@
 #!/usr/bin/env python3
-"""Bazel pin-drift gate: the hand-pinned `@crates` hub must track `//:Cargo.lock`.
+"""Bazel pin-drift gate: the hand-pinned hubs must track their Cargo locks.
 
 Authority: gwz-dev `MODULE.bazel` (workspace layout Option A, operator ruling
-2026-09-05; `dev-docs/GwzLocalCloneDesign.md` §11 item 14). gwz-core is its
-own Cargo workspace, so `crate.from_cargo` cannot splice the outer virtual
-workspace and gwz-cli's direct crates.io dependencies are pinned BY HAND in
-`MODULE.bazel` (`crate.spec(..., repositories = ["crates"])`), each at the
-exact version `//:Cargo.lock` resolved it to and with the feature set
-`gwz-cli/Cargo.toml` requests. Cargo and Bazel agree only while those pins are
-kept in step; a comment in `MODULE.bazel` says so, and this gate is the check
-the comment could not be.
+2026-09-05; `dev-docs/GwzLocalCloneDesign.md` §11 item 14). Neither Cargo
+workspace can be read by `crate.from_cargo` (`MODULE.bazel` says why), so the
+direct crates.io dependencies are pinned BY HAND there
+(`crate.spec(..., repositories = [<hub>])`), each at the exact version the
+Cargo lock resolved it to and with the features the manifests request:
 
-What the gate compares (three inputs, plus the consumer's BUILD file):
+- hub `crates`: `gwz-cli`, against `//:Cargo.lock`;
+- hub `gwz_core_crates`: `gwz-core`, `gwz-core/crates/*` and
+  `gwz-crates/crates/*`, against `//gwz-core:Cargo.lock`. Their features are
+  added up, as Cargo does. It is compared if it is a `from_specs` hub.
+
+Cargo and Bazel agree only while those pins are kept in step; a comment in
+`MODULE.bazel` says so, and this gate is the check the comment could not be.
+
+What the gate compares for each hub:
 
 - `MODULE.bazel`: every `crate.spec` scoped to the hub -- package, version,
   features, `default_features` -- and the `crate.from_specs(name = <hub>)`
   declaration. Starlark is a syntactic subset of Python, so the file is read
   with `ast` (no evaluation) and a file `ast` cannot parse is an error.
-- `gwz-cli/Cargo.toml`: the direct `[dependencies]` that come from a registry
-  (a `path`/`git`/`workspace` entry is not a hub member; a rename resolves to
-  its `package`), with each one's `features` and `default-features`.
-  `[dev-dependencies]` and `[build-dependencies]` are not hub members: the
-  gwz-cli BUILD file declares no `rust_test`, so the hub mirrors exactly what
-  the `rust_library` consumes.
-- `Cargo.lock` (the OUTER workspace's, at the gwz-dev root): the version each
-  direct dependency resolved to, read off the cli package's own dependency
-  edges (`name` or `name version` when the lock holds two versions of it).
-- `gwz-cli/BUILD.bazel` (optional): the `@<hub>//:<name>` labels the crate
-  consumes must be exactly the pinned set.
+- the `Cargo.toml` files: the direct `[dependencies]` that come from a registry,
+  those under `[target.<which>.dependencies]` included: the hub resolves for
+  every system (a `path`/`git`/`workspace` entry is not a hub member; a rename
+  resolves to its `package`), with each one's `features` and
+  `default-features`. `[dev-dependencies]` and `[build-dependencies]` are not
+  hub members: the BUILD files declare no `rust_test`, so the hub mirrors
+  exactly what the `rust_library` targets consume.
+- the Cargo lock: the version each direct dependency resolved to, read off the
+  crate's own dependency edges (`name` or `name version` when the lock holds
+  two versions of it).
+- the `BUILD.bazel` beside each manifest (optional for gwz-cli): the
+  `@<hub>//:<name>` labels, inside a `select` too, must be exactly the
+  dependencies of that manifest.
 
 Refuses (exit 1) when a spec's version is not the lock's, when it is not an
 exact `=x.y.z` pin, when a feature set or `default_features` differs from the
 manifest, when a direct registry dependency has no spec (added), when a spec
 names no direct dependency (removed), when a spec is unscoped or shared with
-another hub (it would inject itself into gwz-core's splice), and when the
-BUILD labels drift from the spec set. A missing or unparseable input is an
+another hub, and when the BUILD labels drift from the spec set or the
+manifest. A missing or unparseable input is an
 error (exit 2), never a pass.
 
-Home: this is a WORKSPACE-ROOT gate. Two of its three inputs are root-repo
-files and the third is gwz-cli's, so it resolves the gwz-dev root from this
+Home: this is a WORKSPACE-ROOT gate. Its inputs belong to several
+repositories of the workspace, so it resolves the gwz-dev root from this
 script's location exactly as `check_merge_docs.py` does (`parents[3]`) and
 cannot run on a single-repo gwz-core checkout -- its unit tests can, from
 synthetic fixtures. See the LCM1.0c checkpoint §15 for where it should move.
@@ -63,6 +70,9 @@ from pathlib import Path
 
 DEFAULT_WORKSPACE_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_HUB = "crates"
+CORE_HUB = "gwz_core_crates"
+CORE_DIR = "gwz-core"
+CORE_CRATES = (CORE_DIR, "gwz-core/crates/*", "gwz-crates/crates/*")
 MODULE_BAZEL = "MODULE.bazel"
 CARGO_LOCK = "Cargo.lock"
 CLI_DIR = "gwz-cli"
@@ -89,7 +99,7 @@ class Spec:
 
 @dataclass(frozen=True)
 class DirectDependency:
-    """One registry entry of the cli manifest's `[dependencies]`."""
+    """One registry dependency of a manifest, or of several together."""
 
     package: str
     requirement: str
@@ -168,8 +178,22 @@ def parse_module_bazel(text: str, path: Path) -> tuple[list[Spec], set[str]]:
     return specs, hubs
 
 
-def parse_cli_manifest(text: str, path: Path) -> tuple[str, list[DirectDependency]]:
-    """The cli package name and its direct registry dependencies."""
+def merged(dependencies: list[DirectDependency]) -> list[DirectDependency]:
+    """One entry per package, with the features of all, as Cargo adds them up."""
+    found: dict[str, DirectDependency] = {}
+    for new in dependencies:
+        old = found.get(new.package, new)
+        found[new.package] = DirectDependency(
+            package=new.package,
+            requirement=old.requirement,
+            features=tuple(dict.fromkeys(old.features + new.features)),
+            default_features=old.default_features or new.default_features,
+        )
+    return list(found.values())
+
+
+def parse_manifest(text: str, path: Path) -> tuple[str, list[DirectDependency]]:
+    """The package name and its direct registry dependencies, on any system."""
     try:
         table = tomllib.loads(text)
     except tomllib.TOMLDecodeError as error:
@@ -178,7 +202,9 @@ def parse_cli_manifest(text: str, path: Path) -> tuple[str, list[DirectDependenc
     if not isinstance(name, str) or not name:
         raise GateError(f"{path}: no [package] name")
     dependencies: list[DirectDependency] = []
-    for key, value in table.get("dependencies", {}).items():
+    tables = [table, *table.get("target", {}).values()]
+    entries = [entry for part in tables for entry in part.get("dependencies", {}).items()]
+    for key, value in entries:
         if isinstance(value, str):
             dependencies.append(DirectDependency(key, value, (), True))
             continue
@@ -198,7 +224,7 @@ def parse_cli_manifest(text: str, path: Path) -> tuple[str, list[DirectDependenc
                 default_features=bool(value.get("default-features", True)),
             )
         )
-    return name, dependencies
+    return name, merged(dependencies)
 
 
 def parse_cargo_lock(text: str, path: Path) -> dict:
@@ -257,6 +283,7 @@ def compare(
     dependencies: list[DirectDependency],
     versions: dict[str, str],
     labels: set[str] | None,
+    whose: str = CLI_DIR,
 ) -> tuple[list[str], list[str]]:
     findings: list[str] = []
     notes: list[str] = []
@@ -268,8 +295,7 @@ def compare(
         if spec.repositories is None:
             findings.append(
                 f"MODULE.bazel:{spec.line}: crate.spec {spec.package!r} is unscoped "
-                "(no `repositories`); it would apply to every hub and inject itself into "
-                "gwz-core's splice"
+                "(no `repositories`); it would apply to every hub"
             )
             # It applies to this hub too, so it is compared like a scoped pin.
             pinned.setdefault(spec.package, spec)
@@ -290,33 +316,27 @@ def compare(
             continue
         pinned[spec.package] = spec
 
-    direct: dict[str, DirectDependency] = {}
-    for dependency in dependencies:
-        if dependency.package in direct:
-            findings.append(
-                f"gwz-cli/Cargo.toml: {dependency.package!r} is declared twice as a direct "
-                "dependency"
-            )
-        direct[dependency.package] = dependency
+    direct = {dependency.package: dependency for dependency in dependencies}
 
     for name in sorted(set(direct) - set(pinned)):
         findings.append(
-            f"gwz-cli/Cargo.toml: direct dependency {name!r} has no crate.spec in hub "
+            f"{whose}/Cargo.toml: direct dependency {name!r} has no crate.spec in hub "
             f"`{hub}` (added dependency; pin it in MODULE.bazel at the Cargo.lock version)"
         )
     for name in sorted(set(pinned) - set(direct)):
         findings.append(
             f"MODULE.bazel:{pinned[name].line}: crate.spec {name!r} is not a direct registry "
-            "dependency of gwz-cli/Cargo.toml (removed dependency; drop the pin)"
+            f"dependency of {whose}/Cargo.toml (removed dependency; drop the pin)"
         )
 
+    package = "the cli package" if whose == CLI_DIR else whose
     for name in sorted(set(direct) & set(pinned)):
         spec = pinned[name]
         dependency = direct[name]
         locked = versions.get(name)
         if locked is None:
             findings.append(
-                f"Cargo.lock: no edge from the cli package to {name!r}; the lock does not "
+                f"Cargo.lock: no edge from {package} to {name!r}; the lock does not "
                 "describe the manifest (`cargo --locked` would refuse)"
             )
         match = EXACT_PIN.match(spec.version)
@@ -333,25 +353,25 @@ def compare(
         if sorted(set(spec.features)) != sorted(set(dependency.features)):
             findings.append(
                 f"MODULE.bazel:{spec.line}: crate.spec {name!r} features "
-                f"{sorted(set(spec.features))} differ from gwz-cli/Cargo.toml's "
+                f"{sorted(set(spec.features))} differ from {whose}/Cargo.toml's "
                 f"{sorted(set(dependency.features))} (feature drift)"
             )
         if spec.default_features != dependency.default_features:
             findings.append(
                 f"MODULE.bazel:{spec.line}: crate.spec {name!r} default_features="
-                f"{spec.default_features} but gwz-cli/Cargo.toml says "
+                f"{spec.default_features} but {whose}/Cargo.toml says "
                 f"default-features={dependency.default_features}"
             )
 
     if labels is not None:
         for name in sorted(labels - set(pinned)):
             findings.append(
-                f"gwz-cli/BUILD.bazel: consumes `@{hub}//:{name}` but hub `{hub}` pins no "
+                f"{whose}/BUILD.bazel: consumes `@{hub}//:{name}` but hub `{hub}` pins no "
                 f"crate.spec {name!r}"
             )
         for name in sorted(set(pinned) - labels):
             findings.append(
-                f"gwz-cli/BUILD.bazel: does not consume `@{hub}//:{name}` although hub "
+                f"{whose}/BUILD.bazel: does not consume `@{hub}//:{name}` although hub "
                 f"`{hub}` pins it (stale pin, or a missing dep label)"
             )
 
@@ -364,7 +384,7 @@ def compare(
         )
     notes.append(
         f"{len(pinned)} pin(s) in hub `{hub}` compared with {len(direct)} direct registry "
-        f"dependenc{'y' if len(direct) == 1 else 'ies'} of gwz-cli/Cargo.toml"
+        f"dependenc{'y' if len(direct) == 1 else 'ies'} of {whose}/Cargo.toml"
         + ("" if labels is None else f" and {len(labels)} BUILD label(s)")
     )
     return findings, notes
@@ -378,7 +398,7 @@ def run(
     hub: str,
 ) -> tuple[list[str], list[str]]:
     specs, hubs = parse_module_bazel(_read(module_bazel, "MODULE.bazel"), module_bazel)
-    root_package, dependencies = parse_cli_manifest(
+    root_package, dependencies = parse_manifest(
         _read(cli_manifest, "gwz-cli/Cargo.toml"), cli_manifest
     )
     lock = parse_cargo_lock(_read(cargo_lock, "Cargo.lock"), cargo_lock)
@@ -390,6 +410,46 @@ def run(
         f"package {root_package!r}"
     )
     return findings, notes
+
+
+def run_core(root: Path, module_bazel: Path) -> tuple[list[str], list[str]]:
+    """The hub that gwz-core shares with its member crates and with gwz-crates."""
+    specs, hubs = parse_module_bazel(_read(module_bazel, "MODULE.bazel"), module_bazel)
+    if CORE_HUB not in hubs:
+        return [], [f"hub `{CORE_HUB}` is not pinned by hand"]
+    path = root / CORE_DIR / CARGO_LOCK
+    lock = parse_cargo_lock(_read(path, "gwz-core/Cargo.lock"), path)
+    findings: list[str] = []
+    every: list[DirectDependency] = []
+    versions: dict[str, str] = {}
+    labels: set[str] = set()
+    manifests = [m for part in CORE_CRATES for m in sorted(root.glob(f"{part}/{CLI_MANIFEST}"))]
+    for manifest in manifests:
+        where = manifest.parent.relative_to(root).as_posix()
+        package, own = parse_manifest(_read(manifest, "a manifest"), manifest)
+        every += own
+        if any(entry.get("name") == package for entry in lock["package"]):
+            resolved = resolved_versions(lock, package, path)
+            for dependency in own:
+                version = resolved.get(dependency.package)
+                if version and versions.setdefault(dependency.package, version) != version:
+                    findings.append(
+                        f"{where}/Cargo.toml: {dependency.package!r} resolved to {version}, and to "
+                        f"{versions[dependency.package]} for another crate; one hub holds one version"
+                    )
+        else:
+            findings.append(f"gwz-core/Cargo.lock: has no package {package!r}")
+        used = build_labels(_read(manifest.with_name(CLI_BUILD), "a BUILD file"), CORE_HUB)
+        labels |= used
+        for name in sorted(used ^ {dependency.package for dependency in own}):
+            fault = "is not a dependency of" if name in used else "is missing, and is one of"
+            findings.append(f"{where}/BUILD.bazel: `@{CORE_HUB}//:{name}` {fault} its Cargo.toml")
+    if not manifests:
+        raise GateError(f"no manifests of hub `{CORE_HUB}` below {root}")
+    more, notes = compare(
+        specs, hubs, CORE_HUB, merged(every), versions, labels, whose="gwz-core and gwz-crates"
+    )
+    return findings + more, notes
 
 
 def main() -> int:
@@ -420,6 +480,8 @@ def main() -> int:
     cli_build = None if args.no_cli_build else (args.cli_build or root / CLI_DIR / CLI_BUILD).resolve()
     try:
         findings, notes = run(module_bazel, cargo_lock, cli_manifest, cli_build, args.hub)
+        core_findings, core_notes = run_core(root, module_bazel)
+        findings, notes = findings + core_findings, notes + core_notes
     except GateError as error:
         print(f"bazel pin drift: error: {error}", file=sys.stderr)
         return 2

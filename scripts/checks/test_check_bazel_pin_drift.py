@@ -200,8 +200,9 @@ class BazelPinDriftTest(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
         self.assertIn("bazel pin drift: ok", result.stdout)
-        self.assertIn("3 pin(s) in hub `crates`", result.stdout)
-        for name in ("clap", "console", "serde_json"):
+        self.assertIn("6 pin(s) in hub `crates`", result.stdout)
+        self.assertIn("in hub `gwz_core_crates` compared", result.stdout)
+        for name in ("clap", "console", "ctrlc", "git2", "rustix", "serde_json", "signal-hook"):
             self.assertIn(f"{name} =", result.stdout)
 
     def test_synthetic_tree_passes(self) -> None:
@@ -347,6 +348,90 @@ class BazelPinDriftTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
         self.assertNotIn("BUILD label", result.stdout)
 
+    def test_a_dependency_for_one_system_needs_a_pin(self) -> None:
+        tree = self.tree()
+        tree.edit(
+            tree.cli_manifest,
+            "[dev-dependencies]\n",
+            "[target.'cfg(unix)'.dependencies]\n"
+            'rustix = { version = "1", features = ["process"] }\n\n'
+            "[target.'cfg(windows)'.dev-dependencies]\nwindows-sys = \"0.61\"\n\n[dev-dependencies]\n",
+        )
+        tree.cargo_lock.write_text(
+            cargo_lock(
+                {"clap": "4.6.6", "console": "0.16.4", "rustix": "1.1.7", "serde_json": "1.0.151"},
+                ["clap", "console", "git2", "gwz-core", "rustix", "serde_json", "sha2"],
+            ),
+            encoding="utf-8",
+        )
+        result = tree.check()
+        self.assert_refused(result, "direct dependency 'rustix' has no crate.spec in hub `crates`")
+        self.assertNotIn("windows-sys", result.stderr)
+        # Pinned, and consumed inside a `select`, it passes.
+        tree.edit(
+            tree.module_bazel,
+            'crate.from_specs(name = "crates")\n',
+            'crate.spec(\n    package = "rustix",\n    version = "=1.1.7",\n    features = ["process"],\n'
+            '    repositories = ["crates"],\n)\ncrate.from_specs(name = "crates")\n',
+        )
+        self.assert_refused(tree.check(), "does not consume `@crates//:rustix`")
+        tree.edit(
+            tree.cli_build,
+            "    ],\n)",
+            '    ] + select({"//conditions:default": ["@crates//:rustix"]}),\n)',
+        )
+        result = tree.check()
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+
+    def core_tree(self) -> SyntheticTree:
+        """With gwz-core's hub pinned by hand too: `rustix` in two crates of two repositories."""
+        tree = self.tree()
+        text = tree.module_bazel.read_text(encoding="utf-8")
+        start, end = text.index("crate.from_cargo("), text.index("# Hub @crates")
+        tree.module_bazel.write_text(
+            text[:start]
+            + 'crate.spec(\n    package = "rustix",\n    version = "=1.1.7",\n    features = ["fs", "process"],\n'
+            '    repositories = ["gwz_core_crates"],\n)\ncrate.from_specs(name = "gwz_core_crates")\n\n'
+            + text[end:],
+            encoding="utf-8",
+        )
+        edges = ""
+        for folder, feature in (("gwz-core", "fs"), ("gwz-crates/crates/gwz-process", "process")):
+            home = tree.root / folder
+            home.mkdir(parents=True)
+            package = home.name
+            (home / "Cargo.toml").write_text(
+                f'[package]\nname = "{package}"\n\n[target.\'cfg(unix)\'.dependencies]\n'
+                f'rustix = {{ version = "1", features = ["{feature}"] }}\n',
+                encoding="utf-8",
+            )
+            (home / "BUILD.bazel").write_text('deps = ["@gwz_core_crates//:rustix"]\n', encoding="utf-8")
+            edges += lock_package(package, "0.1.0", ["rustix"]) + "\n"
+        lock = "version = 4\n\n" + lock_package("rustix", "1.1.7") + "\n" + edges
+        (tree.root / "gwz-core" / "Cargo.lock").write_text(lock, encoding="utf-8")
+        return tree
+
+    def test_the_core_hub_is_compared_with_every_crate_that_uses_it(self) -> None:
+        tree = self.core_tree()
+        result = tree.check()
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertIn("1 pin(s) in hub `gwz_core_crates` compared with 1 direct", result.stdout)
+
+        process = tree.root / "gwz-crates" / "crates" / "gwz-process"
+        tree.edit(process / "Cargo.toml", '"process"', '"process", "event"')
+        self.assert_refused(tree.check(), "crate.spec 'rustix' features ['fs', 'process'] differ")
+
+        tree = self.core_tree()
+        tree.edit(tree.root / "gwz-core" / "Cargo.lock", 'version = "1.1.7"', 'version = "1.1.8"')
+        self.assert_refused(tree.check(), "crate.spec 'rustix' pins 1.1.7 but Cargo.lock resolved 1.1.8")
+
+        tree = self.core_tree()
+        process = tree.root / "gwz-crates" / "crates" / "gwz-process"
+        (process / "BUILD.bazel").write_text("deps = []\n", encoding="utf-8")
+        self.assert_refused(
+            tree.check(), "gwz-crates/crates/gwz-process/BUILD.bazel: `@gwz_core_crates//:rustix` is missing"
+        )
+
     def test_path_and_dev_dependencies_are_not_hub_members(self) -> None:
         # gwz-core (path) and the dev-dependencies never need a pin; a pin
         # for the path dependency is refused as a spec naming no dependency.
@@ -436,7 +521,7 @@ class BazelPinDriftTest(unittest.TestCase):
                 ("serde_json", "=1.0.151", (), True, ("crates",)),
             ],
         )
-        name, dependencies = gate.parse_cli_manifest(CLI_MANIFEST, Path("Cargo.toml"))
+        name, dependencies = gate.parse_manifest(CLI_MANIFEST, Path("Cargo.toml"))
         self.assertEqual(name, "gwz")
         self.assertEqual([d.package for d in dependencies], ["clap", "console", "serde_json"])
         self.assertEqual(dependencies[0].features, ("derive", "wrap_help"))

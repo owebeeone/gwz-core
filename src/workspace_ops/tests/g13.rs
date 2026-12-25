@@ -567,3 +567,79 @@ fn dry_run_commit_mutates_nothing() {
     );
     assert_eq!(marker_dir_entries(temp.path()), markers_before, "markers");
 }
+
+#[test]
+fn a_commit_that_fails_at_the_root_names_the_member_it_committed() {
+    let temp = TempDir::new("commit-part-way");
+    let backend = Git2Backend::new();
+    let _fixture = init_one_member_workspace(temp.path(), &backend, "commit-part-way-source");
+    let member_root = temp.path().join("remote");
+    fs::write(member_root.join("work.txt"), "data\n").unwrap();
+    backend.stage_paths(&member_root, &["work.txt"]).unwrap();
+    // Git refuses the root's commit, which it cannot sign.
+    let root = git2::Repository::open(temp.path()).unwrap();
+    let mut config = root.config().unwrap();
+    config.set_str("commit.gpgSign", "true").unwrap();
+    config.set_str("gpg.program", "no-such-signer-gwz").unwrap();
+
+    let error = handle_commit(&backend, temp.path(), commit_request(), "op_part_way").unwrap_err();
+
+    assert_eq!(error.code, crate::model::ErrorCode::GitCommandFailed);
+    assert!(error.message.starts_with("git commit failed: "), "{error}");
+    assert!(
+        error.message.ends_with("\nAlready committed: remote."),
+        "the lock was updated, so nothing is said about it: {error}"
+    );
+    assert_eq!(
+        read_lock(temp.path()).unwrap().members["mem_remote"].commit,
+        backend.head(&member_root).unwrap().commit
+    );
+}
+
+/// Git commits first and runs this hook then.
+#[test]
+fn a_commit_cancelled_in_its_post_commit_hook_counts_as_made() {
+    let temp = TempDir::new("commit-post-hook");
+    let cancel = crate::git::Cancel::new();
+    let backend = Git2Backend::for_operation(cancel.clone(), Default::default());
+    let _fixture = init_one_member_workspace(temp.path(), &backend, "commit-post-hook-source");
+    let member_root = temp.path().join("remote");
+    git2::Repository::open(&member_root)
+        .and_then(|repository| repository.config())
+        .and_then(|mut config| config.set_str("core.hooksPath", ".git/hooks"))
+        .unwrap();
+    let hook = member_root.join(".git/hooks/post-commit");
+    fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    fs::write(&hook, "#!/bin/sh\n: >.git/hook-runs\nexec sleep 60\n").unwrap();
+    cfg_if::cfg_if! {
+        if #[cfg(unix)] {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&hook, PermissionsExt::from_mode(0o755)).unwrap();
+        }
+    }
+    fs::write(member_root.join("work.txt"), "data\n").unwrap();
+    backend.stage_paths(&member_root, &["work.txt"]).unwrap();
+    let before = backend.head(&member_root).unwrap().commit;
+
+    let runs = member_root.join(".git/hook-runs");
+    let error = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let end = std::time::Instant::now() + std::time::Duration::from_secs(40);
+            while !runs.exists() && std::time::Instant::now() < end {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            cancel.cancel();
+        });
+        handle_commit(&backend, temp.path(), commit_request(), "op_post_hook").unwrap_err()
+    });
+
+    assert_eq!(error.code, crate::model::ErrorCode::Cancelled, "{error}");
+    assert_ne!(backend.head(&member_root).unwrap().commit, before);
+    assert!(
+        error.message.ends_with(
+            "\nAlready committed: remote. The workspace lock was not updated; \
+             run `gwz capture` to record these commits in it."
+        ),
+        "{error}"
+    );
+}

@@ -25,6 +25,13 @@ tag primitives verify that Git advanced or created the expected object.
 `Git2Backend::new()` uses libgit2 with configured credential helpers enabled.
 `Git2Backend::without_credential_helpers()` disables credential-helper lookup,
 which is useful for tests or hosts that want credential prompts to fail fast.
+`Git2Backend::for_operation(cancel, terminal)` is `new()` for a host that can
+cancel: `cancel` ends a running `git commit` or `git tag` with its hooks and
+signer, and the call reports `cancelled`. It does not interrupt libgit2.
+`terminal` is the host's one `git::SharedTerminal`: programs that may ask the
+user something run one at a time. A host that a script runs in the background
+gives `None`, for the terminal is then the script's; a hook or a signer that asks
+something fails its command.
 
 `git::set_server_timeout_ms(ms)` sets libgit2's process-wide SSH/network server
 timeout. Call it once at process startup before network operations or worker
@@ -185,6 +192,10 @@ Some primitives intentionally call the `git` CLI instead of using libgit2:
 
 - `commit` uses `git commit` to honor hooks, signing, and committer config.
 - `tag_create` and `tag_delete` use `git tag` for the same reason.
+
+`commit` and `tag_create` lend `git` the terminal, so a hook or a signer can ask
+there. All programs start through the `gwz-process` crate, which ends them, and
+what they started, when GWZ is killed.
 
 These are backend implementation choices. Callers still interact through
 `GitBackend`.

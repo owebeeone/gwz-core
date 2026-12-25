@@ -3,6 +3,7 @@ use super::repository_support::{
     branch_ref_name, ensure_branch_at_commit, git_branch_record, open_repo, resolve_commit_oid,
 };
 use super::*;
+use gwz_process::Program;
 
 pub(super) fn fast_forward(
     _backend: &Git2Backend,
@@ -168,24 +169,23 @@ pub(super) fn tag_create(
     signed: bool,
 ) -> ModelResult<GitTagResult> {
     // AD1 CLI fallback: `git tag` so hooks / signing / tagger config are honored.
-    let mut command = std::process::Command::new("git");
     // The child's directory is explicit: it never inherits the host's.
-    command.current_dir(path).arg("-C").arg(path).arg("tag");
+    let mut command = Program::new("git")
+        .current_dir(path)
+        .arg("-C")
+        .arg(path)
+        .arg("tag");
     if signed {
-        command.arg("-s");
+        command = command.arg("-s");
     } else if message.is_some() {
-        command.arg("-a");
+        command = command.arg("-a");
     }
     if let Some(message) = message {
-        command.arg("-m").arg(message);
+        command = command.arg("-m").arg(message);
     }
-    command.arg(name);
-    let output = command.output().map_err(|err| {
-        ModelError::new(
-            ErrorCode::GitCommandFailed,
-            format!("failed to run git tag: {err}"),
-        )
-    })?;
+    let output = backend
+        .programs
+        .run_on_terminal("git tag", command.arg(name))?;
     if !output.status.success() {
         return Err(ModelError::new(
             ErrorCode::GitCommandFailed,
@@ -230,20 +230,14 @@ pub(super) fn tag_list(_backend: &Git2Backend, path: &Path) -> ModelResult<Vec<S
 }
 
 pub(super) fn tag_delete(backend: &Git2Backend, path: &Path, name: &str) -> ModelResult<()> {
-    let output = std::process::Command::new("git")
+    let command = Program::new("git")
         .current_dir(path)
         .arg("-C")
         .arg(path)
         .arg("tag")
         .arg("-d")
-        .arg(name)
-        .output()
-        .map_err(|err| {
-            ModelError::new(
-                ErrorCode::GitCommandFailed,
-                format!("failed to run git tag -d: {err}"),
-            )
-        })?;
+        .arg(name);
+    let output = backend.programs.run("git tag -d", command)?;
     if !output.status.success() {
         return Err(ModelError::new(
             ErrorCode::GitCommandFailed,

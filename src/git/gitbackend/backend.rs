@@ -13,6 +13,7 @@ pub struct Git2Repository {
     pub(crate) credential_helpers: CredentialHelperPolicy,
     pub(crate) identities: super::transport_support::identity::Selection,
     pub(crate) observations: super::transport_observations::TransportObservations,
+    pub(crate) programs: crate::git::programs::Programs,
 }
 
 /// Compatibility name for existing callers.
@@ -37,6 +38,7 @@ impl PartialEq for Git2Backend {
 impl Eq for Git2Backend {}
 
 impl Git2Backend {
+    /// A backend whose programs nobody cancels.
     pub fn new() -> Self {
         super::transport_support::ensure_server_timeout();
         Self {
@@ -44,6 +46,20 @@ impl Git2Backend {
             credential_helpers: CredentialHelperPolicy::AllowConfigured,
             identities: Default::default(),
             observations: Default::default(),
+            programs: Default::default(),
+        }
+    }
+
+    /// The backend of one operation. `cancel` ends the programs it starts, such
+    /// as `git commit` with its hooks, and `terminal` is the program's only one.
+    /// Without it, a hook or a signer that asks something fails its command.
+    pub fn for_operation(
+        cancel: gwz_connect::Cancel,
+        terminal: Option<crate::git::SharedTerminal>,
+    ) -> Self {
+        Self {
+            programs: crate::git::programs::Programs::new(cancel, terminal),
+            ..Self::new()
         }
     }
 
@@ -54,6 +70,7 @@ impl Git2Backend {
             credential_helpers: CredentialHelperPolicy::Disabled,
             identities: Default::default(),
             observations: Default::default(),
+            programs: Default::default(),
         }
     }
 

@@ -22,11 +22,14 @@ use request::CommitLogHistories;
 use request::open_request_histories;
 
 use std::path::Path;
-use std::process::{Command, Stdio};
 #[cfg(test)]
 use std::sync::{Mutex, OnceLock};
 
+use gwz_connect::{CallContext, Cancel};
+use gwz_process::Program;
+
 use crate::artifact::ArtifactSourceKind;
+use crate::git::programs::{OUTPUT_LIMIT, reason};
 use crate::model::ModelResult;
 
 use filter::CommitLogFilters;
@@ -317,9 +320,8 @@ impl<'repo> RepositoryMessages<'repo> {
             } => {
                 #[cfg(test)]
                 let _reader_probe = path_reader_probe_enter(self.target);
-                let mut command = Command::new("git");
                 // The child's directory is explicit: it never inherits the host's.
-                command
+                let mut command = Program::new("git")
                     .current_dir(repository.path())
                     .arg("--git-dir")
                     .arg(repository.path())
@@ -327,7 +329,7 @@ impl<'repo> RepositoryMessages<'repo> {
                     .arg("--max-count=1")
                     .arg(format!("--skip={skip}"));
                 if *first_parent {
-                    command.arg("--first-parent");
+                    command = command.arg("--first-parent");
                 }
                 let output = command
                     .args(plan.pushes.iter().map(ToString::to_string))
@@ -336,12 +338,13 @@ impl<'repo> RepositoryMessages<'repo> {
                     .args(pathspecs.iter())
                     .env("GIT_OPTIONAL_LOCKS", "0")
                     .env("GIT_NO_LAZY_FETCH", "1")
-                    .stderr(Stdio::null())
-                    .output();
+                    // Nobody cancels it: it ends with GWZ.
+                    .run(&CallContext::new(Cancel::new(), None), OUTPUT_LIMIT);
                 match output {
-                    Err(error) => {
-                        self.fail(format!("could not run local path history cursor: {error}"))
-                    }
+                    Err(error) => self.fail(format!(
+                        "could not run local path history cursor: {}",
+                        reason(&error)
+                    )),
                     Ok(output) if !output.status.success() => self.fail(format!(
                         "local path history cursor exited with {}",
                         output.status
