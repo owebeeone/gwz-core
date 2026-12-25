@@ -16,10 +16,7 @@ copy is a full crate layout as far as the helper and
 manifests only.
 
 Also here: `read_publish_order` really consumes the gate's
-`--print-publish-order` lines rather than a list written down twice, and
-`sync_manifests_to_worktree` carries every crate manifest into the standalone
-cargo worktree (without it the lock regenerated there would not see the new
-internal versions).
+`--print-publish-order` lines rather than a list written down twice.
 """
 
 from __future__ import annotations
@@ -235,25 +232,6 @@ class PublishOrderTests(unittest.TestCase):
         self.assertIn("--print-publish-order", source)
         internals = re.findall(r'"gwz-(?!core)[a-z-]+"', source)
         self.assertEqual([], internals, internals)
-
-
-class WorktreeSyncTests(unittest.TestCase):
-    """Every bumped manifest reaches the standalone cargo worktree."""
-
-    def test_sync_copies_the_root_manifest_and_every_crate_manifest(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            worktree = Path(temporary) / "gwz-core"
-            worktree.mkdir()
-            release.sync_manifests_to_worktree(worktree)
-            copied = sorted(
-                path.relative_to(worktree).as_posix() for path in worktree.rglob("Cargo.toml")
-            )
-        expected = sorted(
-            manifest.relative_to(ROOT).as_posix()
-            for manifest in [ROOT / "Cargo.toml", *release.crate_manifests()]
-        )
-        self.assertEqual(expected, copied)
-        self.assertEqual(15, len(copied))
 
 
 if __name__ == "__main__":

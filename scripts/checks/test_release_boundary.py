@@ -36,7 +36,7 @@ class ReleaseBoundaryTest(unittest.TestCase):
         )
         self.assertNotIn("--no-clippy", result.stdout)
 
-    def test_exact_release_gate_reacquires_sha_before_boundary(self) -> None:
+    def test_exact_release_gate_checks_sha_before_and_after_boundary(self) -> None:
         cargo_root = Path("/tmp/exact-release-tree")
         expected = "a" * 40
         calls: list[tuple[str, ...]] = []
@@ -57,11 +57,10 @@ class ReleaseBoundaryTest(unittest.TestCase):
                 cargo_root=cargo_root, expected_head=expected
             )
 
-        self.assertEqual(calls[0], ("git", "reset", "--hard", expected))
-        self.assertEqual(calls[1], ("git", "rev-parse", "HEAD"))
-        self.assertEqual(calls[2], ("git", "status", "--porcelain"))
-        self.assertEqual(calls[3], ("git", "rev-parse", "HEAD"))
-        self.assertEqual(calls[4], ("git", "status", "--porcelain"))
+        self.assertEqual(calls[0], ("git", "rev-parse", "HEAD"))
+        self.assertEqual(calls[1], ("git", "status", "--porcelain"))
+        self.assertEqual(calls[2], ("git", "rev-parse", "HEAD"))
+        self.assertEqual(calls[3], ("git", "status", "--porcelain"))
         boundary.assert_called_once_with(cargo_root=cargo_root)
 
     def test_exact_release_gate_rejects_wrong_sha_before_boundary(self) -> None:

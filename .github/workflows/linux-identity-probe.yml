@@ -122,6 +122,8 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      - name: Check out gwz-crates and git2-rs beside gwz-core
+        run: bash .github/checkout-neighbours.sh
       - name: Install Rust toolchain
         run: |
           rustup toolchain install 1.95.0 --profile minimal

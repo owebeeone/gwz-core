@@ -1,13 +1,20 @@
 # Releasing gwz-core
 
-gwz-core is the library + protocol crate. It depends on nothing else in this repo
-set, so it has **no release branch** — there is no dev-vs-release dependency-source
-split to manage. **Release tags are cut directly off `main`.**
+gwz-core is the library + protocol crate. It has **no release branch**: `main` names the crates
+of `../gwz-crates` and `../git2-rs` by path and version, and cargo publishes the version alone.
+**Release tags are cut directly off `main`.**
+
+A build of `main` or of a tag needs those two repositories beside this one, at the commits
+`.github/gwz-crates.commit` and `.github/git2-rs.commit` pin: `.github/checkout-neighbours.sh`
+checks them out, in CI too. `python scripts/neighbours.py pin` pins what is checked out, and
+`check` compares the pins with the lock of a gwz-dev root.
 
 ## Release script
 
 `scripts/release.py` automates the cut on `main` for a given tag `vX.Y.Z`:
 
+0. Stop unless both neighbours are checked out at the pinned commits, and crates.io has every
+   version of theirs that `Cargo.lock` names; the script lists what is missing.
 1. Gate the tree: `python protocol/regen.py --check`, `cargo fmt --check`,
    `python scripts/run_tests.py`, `cargo clippy` (same bar as CI). If rustfmt fails,
    run `cargo fmt` and commit the formatting changes.
@@ -48,6 +55,9 @@ gwz-cli's `release` branch pins `gwz-core = "=X.Y.Z"` from crates.io, not the gi
 
 A full release goes out in this order:
 
+0. **gwz-crates and git2-rs**, only when a version of theirs that `Cargo.lock` names is not on
+   crates.io yet: run their `publish.yml` from `main`. A change to a published crate needs a new
+   version of it, or the release would build something else than was tested here.
 1. **taut-shape**, only when gwz-core needs a change from it. gwz-core depends on `taut-shape`
    from crates.io, so that change is released from taut-shape-rs first.
 2. **gwz-core**: land on `main`, run `python scripts/release.py vX.Y.Z --push`, then publish the
@@ -64,7 +74,8 @@ A full release goes out in this order:
 
 The `publish` job of `.github/workflows/release.yml` publishes to crates.io; nothing publishes
 from a laptop. The Linux verification job (`verify`) gates it, and the Windows leg does not. It
-runs `scripts/publish_crates.py`, which checks the tag against every manifest version and then
+runs `scripts/publish_crates.py`, which checks the tag against every manifest version, and that
+the crates of gwz-crates and git2-rs are on crates.io, and then
 publishes the thirteen published internal crates and gwz-core, in the dependency order derived
 from the manifests. It skips a version crates.io already holds, and waits until each new version
 is visible before it publishes the next crate. When crates.io refuses a new crate name because

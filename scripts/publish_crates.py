@@ -12,6 +12,9 @@ What it does, in one pass over the publish order:
   and stops if it fails, so nothing is uploaded from a tree whose manifests
   disagree with the tag. A publish is permanent; only the version check is
   cheap.
+- Runs `scripts/neighbours.py published` next, and stops if crates.io lacks a
+  crate of gwz-crates or git2-rs at the version `Cargo.lock` names: gwz-core
+  could not be published, and it comes last, after the thirteen internals.
 - Takes the order from the same script's `--print-publish-order` (the thirteen
   published internals in dependency order, then `gwz-core`) and each crate's
   version from that crate's own manifest, so a new crate or a new internal
@@ -75,6 +78,7 @@ from pathlib import Path
 
 DEFAULT_ROOT = Path(__file__).resolve().parents[1]
 CRATE_VERSIONS = Path("scripts") / "checks" / "check_crate_versions.py"
+NEIGHBOURS = Path("scripts") / "neighbours.py"
 MANIFEST = "Cargo.toml"
 CRATES_DIR = "crates"
 API = "https://crates.io/api/v1/crates/{name}/{version}"
@@ -210,7 +214,8 @@ class Publisher:
         return API.format(name=crate.name, version=crate.version)
 
     def gate(self, tag: str) -> None:
-        """The lockstep gate on this tag (plan S1.2), before anything is uploaded."""
+        """Before anything is uploaded: the lockstep gate on this tag (plan S1.2), and what the
+        crates need from the neighbouring repositories."""
         result = self.runner.run(
             [sys.executable, str(self.root / CRATE_VERSIONS), "--root", str(self.root), "--tag", tag],
             cwd=self.root,
@@ -220,6 +225,14 @@ class Publisher:
                 f"the crate-version lockstep gate refused {tag} (exit {result.returncode}); "
                 "nothing is uploaded from a tree whose manifests disagree with the tag, because "
                 "a published version can only be yanked, never replaced"
+            )
+        result = self.runner.run(
+            [sys.executable, str(self.root / NEIGHBOURS), "published"], cwd=self.root
+        )
+        if result.returncode != 0:
+            raise PublishError(
+                "crates of gwz-crates or git2-rs are not on crates.io (named above); publish them "
+                "from their repositories, then run this again"
             )
 
     def order(self) -> list[str]:

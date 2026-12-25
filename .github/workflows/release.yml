@@ -33,6 +33,10 @@ jobs:
           ref: ${{ github.event.release.tag_name || inputs.tag || github.sha }}
           fetch-depth: 0
           persist-credentials: false
+      - name: Check out gwz-crates and git2-rs beside gwz-core
+        # Tags up to v1.0.23 build without them.
+        shell: bash
+        run: if [ -f .github/checkout-neighbours.sh ]; then bash .github/checkout-neighbours.sh; fi
       - id: release-tag
         name: Resolve release tag
         shell: bash
@@ -101,6 +105,10 @@ jobs:
           ref: ${{ github.event.release.tag_name || inputs.tag || github.sha }}
           fetch-depth: 0
           persist-credentials: false
+      - name: Check out gwz-crates and git2-rs beside gwz-core
+        # Tags up to v1.0.23 build without them.
+        shell: bash
+        run: if [ -f .github/checkout-neighbours.sh ]; then bash .github/checkout-neighbours.sh; fi
       - id: release-tag
         name: Resolve release tag
         shell: bash
@@ -195,6 +203,10 @@ jobs:
           ref: ${{ github.event.release.tag_name || inputs.tag || github.sha }}
           fetch-depth: 0
           persist-credentials: false
+      - name: Check out gwz-crates and git2-rs beside gwz-core
+        # Tags up to v1.0.23 build without them.
+        shell: bash
+        run: if [ -f .github/checkout-neighbours.sh ]; then bash .github/checkout-neighbours.sh; fi
       - name: Resolve release tag
         shell: bash
         run: |

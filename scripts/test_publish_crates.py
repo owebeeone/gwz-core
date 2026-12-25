@@ -101,11 +101,13 @@ class FakeRunner:
         statuses: dict[str, list[int]] | None = None,
         publishes: dict[str, list[tuple[int, str]]] | None = None,
         gate: int = 0,
+        neighbours: int = 0,
     ) -> None:
         self.order = list(order)
         self.statuses = {name: list(values) for name, values in (statuses or {}).items()}
         self.publishes = {name: list(values) for name, values in (publishes or {}).items()}
         self.gate = gate
+        self.neighbours = neighbours
         self.commands: list[list[str]] = []
         self.cwds: list[Path] = []
         self.probes: list[str] = []
@@ -126,6 +128,8 @@ class FakeRunner:
             return publish.Completed(returncode=0, output="\n".join(self.order) + "\n")
         if any(part.endswith("check_crate_versions.py") for part in text):
             return publish.Completed(returncode=self.gate, output="crate versions: ok\n")
+        if text[1].endswith("neighbours.py"):
+            return publish.Completed(returncode=self.neighbours, output="")
         if text[:2] == ["cargo", "publish"]:
             name = text[text.index("-p") + 1]
             code, output = self._next(self.publishes.get(name, []), (0, ""))
@@ -211,6 +215,13 @@ class PlanTests(PublisherTestCase):
         runner = FakeRunner(gate=1)
         message, _ledger = self.expect_failure(runner)
         self.assertIn("lockstep gate refused", message)
+        self.assertEqual([], runner.probes)
+        self.assertEqual([], runner.published())
+
+    def test_a_neighbour_that_is_not_published_stops_before_any_lookup_or_publish(self) -> None:
+        runner = FakeRunner(neighbours=1)
+        message, _ = self.expect_failure(runner)
+        self.assertIn("gwz-crates or git2-rs", message)
         self.assertEqual([], runner.probes)
         self.assertEqual([], runner.published())
 

@@ -1,2 +1,5 @@
 scripts/retained_readers/** text eol=lf
 protocol/** text eol=lf
+# bash reads these in CI on Windows too, where Git would give them CRLF.
+.github/*.sh text eol=lf
+.github/*.commit text eol=lf

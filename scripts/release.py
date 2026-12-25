@@ -17,14 +17,15 @@ automates RELEASE.md steps 1-4 for a given tag:
      is NEVER moved — if ``vX.Y.Z`` already points elsewhere the script aborts.
      Publishing to crates.io happens in CI, never here (plan D5).
 
+gwz-core builds with ``../gwz-crates`` and ``../git2-rs``, on their own version lines. Before any
+gate, both must be checked out at the commits ``.github/*.commit`` pin, and every version of
+theirs in ``Cargo.lock`` must be on crates.io: a published manifest keeps the version alone. The
+script names what is missing and stops.
+
 Requires a clean working tree (land feature work first). The commit is skipped when
 ``Cargo.toml`` already carries the target version. Re-running after a successful release
 is an idempotent no-op (and will create the tag if a prior run stopped before tagging).
 Pushing is left to you unless ``--push`` is given.
-
-When gwz-core is checked out inside the gwz-dev umbrella workspace, ``cargo`` commands
-run in a temporary detached worktree under ``/tmp`` so they use gwz-core's own
-``Cargo.lock`` (not ``../Cargo.lock``). CI and standalone checkouts are unaffected.
 
 This operates on your LOCAL ``main`` ref and does not fetch; it warns if ``main`` is
 behind its upstream. Pull first if you want the latest.
@@ -34,7 +35,6 @@ Usage:
     python scripts/release.py vX.Y.Z --push       # also push main + tag to origin
     python scripts/release.py vX.Y.Z --no-test      # skip full `cargo test` only
     python scripts/release.py vX.Y.Z --skip-regen-check
-    python scripts/release.py vX.Y.Z --keep-worktree
 """
 
 from __future__ import annotations
@@ -45,9 +45,11 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
 import tomllib
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import neighbours  # noqa: E402  (scripts/neighbours.py)
 
 # scripts/release.py -> the gwz-core repo root is one level up.
 REPO = Path(__file__).resolve().parent.parent
@@ -128,57 +130,6 @@ def run_fmt_check(*, cargo_root: Path):
         fail(f"command failed ({result.returncode}): cargo fmt --check")
 
 
-def parent_cargo_workspace_root(start: Path) -> Path | None:
-    """Return the nearest ancestor Cargo workspace root, if any."""
-    for directory in (start, *start.parents):
-        manifest = directory / "Cargo.toml"
-        if not manifest.is_file():
-            continue
-        text = manifest.read_text(encoding="utf-8")
-        if re.search(r"^\[workspace\]", text, flags=re.M):
-            return directory
-    return None
-
-
-def make_standalone_worktree(label: str) -> Path:
-    """Checkout HEAD in /tmp so cargo does not join a parent gwz-dev workspace."""
-    git(["worktree", "prune"], check=False)
-    base = Path(tempfile.gettempdir()) / f"gwz-core-{label}-{os.getpid()}"
-    path = base / "gwz-core"
-    if base.exists():
-        fail(f"standalone worktree path already exists: {base}")
-    base.mkdir(parents=True)
-    head = git(["rev-parse", "HEAD"], capture=True).stdout.strip()
-    git(["worktree", "add", "--detach", path, head])
-    log(f"standalone cargo worktree -> {path}")
-    return path
-
-
-def remove_standalone_worktree(path: Path):
-    base = path.parent
-    result = git(["worktree", "remove", "--force", path], capture=True, check=False)
-    if result.returncode != 0:
-        log(f"WARNING: `git worktree remove` failed for {path}: {result.stderr.strip()}")
-        shutil.rmtree(path, ignore_errors=True)
-    git(["worktree", "prune"], check=False)
-    if base.exists():
-        shutil.rmtree(base, ignore_errors=True)
-
-
-def sync_manifests_to_worktree(worktree: Path):
-    """Carry every bumped manifest across, not just the root one.
-
-    The lock is regenerated in the worktree, and it pins the internal crates by
-    the version their own manifests declare; a worktree that still held the
-    previous `0.0.N` would produce a lock that disagrees with the committed
-    manifests (plan D2).
-    """
-    for manifest in [REPO / MANIFEST, *crate_manifests()]:
-        destination = worktree / manifest.relative_to(REPO)
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(manifest, destination)
-
-
 def git(args, **kw) -> subprocess.CompletedProcess:
     return run(["git", "-C", REPO, *args], **kw)
 
@@ -221,42 +172,47 @@ def working_tree_clean():
         )
 
 
-def assert_no_external_path_dependencies():
-    """A released gwz-core tag must be buildable when Cargo fetches only this repo."""
-    manifest = REPO / "Cargo.toml"
-    data = tomllib.loads(manifest.read_text(encoding="utf-8"))
-    repo_root = REPO.resolve()
+def assert_only_neighbours_by_path():
+    """What is published resolves every crate from crates.io, by version. So a path may lead out of
+    this repository only into a neighbour, and a version stands beside it. cargo leaves a
+    dev-dependency without a version out of the published manifest, so that one may lack it."""
+    allowed = [REPO.resolve(), *((REPO.parent / name).resolve() for name in neighbours.NAMES)]
     violations: list[str] = []
 
-    def scan(table: object, context: str = ""):
-        if not isinstance(table, dict):
-            return
+    def scan(manifest: Path, table: dict, context: str = ""):
         for section in ("dependencies", "dev-dependencies", "build-dependencies"):
-            deps = table.get(section)
-            if not isinstance(deps, dict):
-                continue
-            for name, spec in deps.items():
+            for name, spec in table.get(section, {}).items():
                 if not isinstance(spec, dict) or "path" not in spec:
                     continue
-                raw_path = str(spec["path"])
-                dep_path = (REPO / raw_path).resolve()
-                try:
-                    dep_path.relative_to(repo_root)
-                except ValueError:
-                    violations.append(f"{context}{section}.{name} -> {raw_path}")
+                target = (manifest.parent / spec["path"]).resolve()
+                where = f"{manifest.relative_to(REPO)}: {context}{section}.{name} -> {spec['path']}"
+                if not any(target.is_relative_to(root) for root in allowed):
+                    violations.append(where)
+                elif section != "dev-dependencies" and "version" not in spec:
+                    violations.append(f"{where} has no version")
+        for target_name, target_table in table.get("target", {}).items():
+            scan(manifest, target_table, f'target."{target_name}".')
 
-        targets = table.get("target")
-        if isinstance(targets, dict):
-            for target_name, target_table in targets.items():
-                scan(target_table, f'target."{target_name}".')
-
-    scan(data)
+    for manifest in [REPO / MANIFEST, *crate_manifests(REPO)]:
+        scan(manifest, tomllib.loads(manifest.read_text(encoding="utf-8")))
     if violations:
+        fail("path dependencies that crates.io could not resolve:\n  " + "\n  ".join(violations))
+
+
+def assert_neighbours_released(index: str):
+    """The gates run against what the pins name, and crates.io has every version of it."""
+    problems = neighbours.not_at_pins(REPO)
+    if problems:
+        fail("the gates would not build what this commit pins:\n  " + "\n  ".join(problems))
+    lock = (REPO / "Cargo.lock").read_text(encoding="utf-8")
+    missing = neighbours.unpublished(lock, neighbours.own_packages(REPO), index)
+    if missing:
         fail(
-            "release manifest has path dependencies outside the gwz-core repo, "
-            "which breaks downstream Git dependencies:\n  "
-            + "\n  ".join(violations)
+            "crates.io does not have these crates, which gwz-core takes from a path:\n  "
+            + "\n  ".join(missing)
+            + "\npublish them from their repositories first"
         )
+    log("every path dependency outside this repository is on crates.io at the same version")
 
 
 def read_package_version() -> str:
@@ -512,10 +468,6 @@ def refresh_cargo_lock(*, cargo_root: Path) -> bool:
     return True
 
 
-def copy_lock_from_cargo_root(cargo_root: Path):
-    shutil.copy2(cargo_root / "Cargo.lock", REPO / "Cargo.lock")
-
-
 def ensure_tag(tag: str, target: str):
     """Create the lightweight tag ``tag`` at commit ``target``, or no-op if it already points there.
     NEVER moves an existing tag -- released tags are immutable."""
@@ -579,9 +531,7 @@ def run_checked_boundary_gates(*, cargo_root: Path):
 
 
 def gate_exact_release_commit(*, cargo_root: Path, expected_head: str):
-    """Reacquire the exact commit that can be tagged, then run mandatory gates."""
-    if cargo_root != REPO:
-        run(["git", "reset", "--hard", expected_head], cwd=cargo_root)
+    """On the exact commit that can be tagged, run mandatory gates."""
     require_exact_clean_release_tree(
         cargo_root=cargo_root, expected_head=expected_head, phase="before"
     )
@@ -741,9 +691,9 @@ def main():
     )
     parser.add_argument("--push", action="store_true", help="also push the branch + tag to origin")
     parser.add_argument(
-        "--keep-worktree",
-        action="store_true",
-        help="leave the temp cargo worktree in place (you must `git worktree remove` it before re-running)",
+        "--index",
+        default=neighbours.INDEX,
+        help="crates.io index to look for the neighbours' crates in (default: %(default)s)",
     )
     args = parser.parse_args()
 
@@ -762,7 +712,8 @@ def main():
 
     warn_if_behind_upstream(args.branch)
     working_tree_clean()
-    assert_no_external_path_dependencies()
+    assert_only_neighbours_by_path()
+    assert_neighbours_released(args.index)
 
     head = git(["rev-parse", "HEAD"], capture=True).stdout.strip()
     existing = git(
@@ -784,81 +735,57 @@ def main():
             )
         log(f"{tag} already exists at {args.branch} HEAD ({head[:10]}); release already cut")
 
-    umbrella = parent_cargo_workspace_root(REPO)
     cargo_root = REPO
-    worktree: Path | None = None
-    if umbrella is not None and umbrella != REPO:
-        log(
-            f"gwz-core checkout sits under umbrella workspace {umbrella} -- "
-            "cargo gates will run in a detached /tmp worktree"
-        )
-        worktree = make_standalone_worktree(tag)
-        cargo_root = worktree
+    if release_already_cut:
+        gate_exact_release_commit(cargo_root=cargo_root, expected_head=head)
+        gate_release_publication(cargo_root=cargo_root, expected_head=head, tag=tag)
+        if args.push:
+            push_release(args.branch, tag, expected_head=head)
+        return
 
-    try:
-        if release_already_cut:
-            gate_exact_release_commit(cargo_root=cargo_root, expected_head=head)
-            gate_release_publication(cargo_root=cargo_root, expected_head=head, tag=tag)
-            if args.push:
-                push_release(args.branch, tag, expected_head=head)
-            return
+    run_gates(
+        cargo_root=cargo_root,
+        skip_regen=args.skip_regen_check,
+        no_test=args.no_test,
+    )
 
-        run_gates(
-            cargo_root=cargo_root,
-            skip_regen=args.skip_regen_check,
-            no_test=args.no_test,
-        )
+    toml_changed = bump_cargo_version(version)
+    bazel_changed = bump_bazel_version(version)
+    if toml_changed or bazel_changed:
+        # The product version and the internal `0.0.N` line move together,
+        # in one commit, so a release is never split across the two lines
+        # (plan D2).
+        internal = read_internal_version()
+        bump_internal_version(internal, next_internal_version(internal))
+        refresh_cargo_lock(cargo_root=cargo_root)
+        if not args.no_test:
+            run([sys.executable, str(cargo_root / "scripts" / "run_tests.py")], cwd=cargo_root, env=cargo_env())
+        staged = [
+            str(manifest.relative_to(REPO).as_posix()) for manifest in crate_manifests()
+        ]
+        git(["add", "Cargo.toml", "Cargo.lock", "BUILD.bazel", *staged])
+        # No AI co-author trailer. The operator's attribution rule is
+        # absolute and applies to every commit in every repo, including
+        # commits authored by tooling — and the settings-level enforcement
+        # that covers agent-authored commits does not reach this script.
+        message = release_commit_message(version)
+        git(["commit", "-m", message])
+        head = git(["rev-parse", "HEAD"], capture=True).stdout.strip()
+        log(f"release commit -> {head[:10]}  (gwz-core {version})")
+    else:
+        current = read_package_version()
+        if current != version:
+            fail(f"Cargo.toml version is {current}, expected {version} for {tag}")
+        assert_internal_line_is_not_a_hand_bump(version)
+        log(f"{args.branch} already at version {version}; no new commit needed")
 
-        toml_changed = bump_cargo_version(version)
-        bazel_changed = bump_bazel_version(version)
-        if toml_changed or bazel_changed:
-            # The product version and the internal `0.0.N` line move together,
-            # in one commit, so a release is never split across the two lines
-            # (plan D2).
-            internal = read_internal_version()
-            bump_internal_version(internal, next_internal_version(internal))
-            if worktree is not None:
-                sync_manifests_to_worktree(worktree)
-            refresh_cargo_lock(cargo_root=cargo_root)
-            if worktree is not None:
-                copy_lock_from_cargo_root(cargo_root)
-            if not args.no_test:
-                run([sys.executable, str(cargo_root / "scripts" / "run_tests.py")], cwd=cargo_root, env=cargo_env())
-            staged = [
-                str(manifest.relative_to(REPO).as_posix()) for manifest in crate_manifests()
-            ]
-            git(["add", "Cargo.toml", "Cargo.lock", "BUILD.bazel", *staged])
-            # No AI co-author trailer. The operator's attribution rule is
-            # absolute and applies to every commit in every repo, including
-            # commits authored by tooling — and the settings-level enforcement
-            # that covers agent-authored commits does not reach this script.
-            message = release_commit_message(version)
-            git(["commit", "-m", message])
-            head = git(["rev-parse", "HEAD"], capture=True).stdout.strip()
-            log(f"release commit -> {head[:10]}  (gwz-core {version})")
-        else:
-            current = read_package_version()
-            if current != version:
-                fail(f"Cargo.toml version is {current}, expected {version} for {tag}")
-            assert_internal_line_is_not_a_hand_bump(version)
-            log(f"{args.branch} already at version {version}; no new commit needed")
-
-        finalize_new_release(
-            cargo_root=cargo_root,
-            expected_head=head,
-            branch=args.branch,
-            tag=tag,
-            push=args.push,
-        )
-    finally:
-        if worktree is not None:
-            if args.keep_worktree:
-                log(
-                    f"left cargo worktree at {worktree} "
-                    "(remove it before the next run: git worktree remove)"
-                )
-            else:
-                remove_standalone_worktree(worktree)
+    finalize_new_release(
+        cargo_root=cargo_root,
+        expected_head=head,
+        branch=args.branch,
+        tag=tag,
+        push=args.push,
+    )
 
 
 if __name__ == "__main__":
