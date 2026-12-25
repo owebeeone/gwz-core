@@ -448,6 +448,35 @@ class BazelPinDriftTest(unittest.TestCase):
             tree.check(), "gwz-core/bazel/git2.BUILD.bazel: `@gwz_core_crates//:rustix` is missing"
         )
 
+    def test_what_gwz_core_does_not_use_needs_no_pin(self) -> None:
+        tree = self.core_tree()
+        process = tree.root / "gwz-crates" / "crates" / "gwz-process"
+        optional = '[dependencies]\nrussh = { version = "1", optional = true }\n\n[target.'
+        tree.edit(process / "Cargo.toml", "[target.", optional)
+        other = tree.root / "gwz-crates" / "crates" / "gwz-ssh"
+        other.mkdir()
+        manifest = '[package]\nname = "gwz-ssh"\n\n[dependencies]\nrussh = "1"\n'
+        (other / "Cargo.toml").write_text(manifest, encoding="utf-8")
+        result = tree.check()
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertIn("gwz-process: gwz-core does not turn on its russh", result.stdout)
+        self.assertIn("gwz-ssh: gwz-core does not use it yet", result.stdout)
+
+        # A crate of gwz-core itself is always in its lock.
+        tree = self.core_tree()
+        own = tree.root / "gwz-core" / "crates" / "new"
+        own.mkdir(parents=True)
+        (own / "Cargo.toml").write_text('[package]\nname = "new"\n', encoding="utf-8")
+        (own / "BUILD.bazel").write_text("deps = []\n", encoding="utf-8")
+        self.assert_refused(tree.check(), "gwz-core/Cargo.lock: has no package 'new'")
+
+        # Once it is on, it needs a pin.
+        tree = self.core_tree()
+        process = tree.root / "gwz-crates" / "crates" / "gwz-process"
+        tree.edit(process / "Cargo.toml", '"process"] }', '"process"], optional = true }')
+        (process / "BUILD.bazel").write_text("deps = []\n", encoding="utf-8")
+        self.assert_refused(tree.check(), "`@gwz_core_crates//:rustix` is missing")
+
     def test_path_and_dev_dependencies_are_not_hub_members(self) -> None:
         # gwz-core (path) and the dev-dependencies never need a pin; a pin
         # for the path dependency is refused as a spec naming no dependency.

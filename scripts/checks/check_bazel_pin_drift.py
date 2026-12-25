@@ -30,7 +30,9 @@ What the gate compares for each hub:
   `default-features`. `[dev-dependencies]` and `[build-dependencies]` are not
   hub members: the BUILD files declare no `rust_test`, so the hub mirrors
   exactly what the `rust_library` targets consume. The fork's build script is
-  built too, so its `[build-dependencies]` are members.
+  built too, so its `[build-dependencies]` are members. Bazel builds what gwz-core
+  uses: a crate of `gwz-crates` that gwz-core's lock does not hold is passed over
+  with a note, and so is an optional dependency that the lock does not resolve.
 - the Cargo lock: the version each direct dependency resolved to, read off the
   crate's own dependency edges (`name` or `name version` when the lock holds
   two versions of it).
@@ -113,6 +115,7 @@ class DirectDependency:
     requirement: str
     features: tuple[str, ...]
     default_features: bool
+    optional: bool = False
 
 
 def _read(path: Path, what: str) -> str:
@@ -196,6 +199,7 @@ def merged(dependencies: list[DirectDependency]) -> list[DirectDependency]:
             requirement=old.requirement,
             features=tuple(dict.fromkeys(old.features + new.features)),
             default_features=old.default_features or new.default_features,
+            optional=old.optional and new.optional,
         )
     return list(found.values())
 
@@ -232,6 +236,7 @@ def parse_manifest(
                 requirement=requirement,
                 features=tuple(str(feature) for feature in value.get("features", [])),
                 default_features=bool(value.get("default-features", True)),
+                optional=bool(value.get("optional", False)),
             )
         )
     return name, merged(dependencies)
@@ -433,6 +438,7 @@ def run_core(root: Path, module_bazel: Path) -> tuple[list[str], list[str]]:
     every: list[DirectDependency] = []
     versions: dict[str, str] = {}
     labels: set[str] = set()
+    passed_over: list[str] = []
     manifests = [m for part in CORE_CRATES for m in sorted(root.glob(f"{part}/{CLI_MANIFEST}"))]
     manifests += [root / part / CLI_MANIFEST for part in FORK_CRATES]
     for manifest in manifests:
@@ -441,9 +447,16 @@ def run_core(root: Path, module_bazel: Path) -> tuple[list[str], list[str]]:
         if where in FORK_CRATES:
             kinds, build = ("dependencies", "build-dependencies"), FORK_CRATES[where]
         package, own = parse_manifest(_read(manifest, "a manifest"), manifest, kinds)
-        every += own
-        if any(entry.get("name") == package for entry in lock["package"]):
+        held = any(entry.get("name") == package for entry in lock["package"])
+        if not held and where.startswith("gwz-crates/"):
+            passed_over.append(f"{package}: gwz-core does not use it yet, so Bazel does not build it")
+            continue
+        if held:
             resolved = resolved_versions(lock, package, path)
+            off = [d.package for d in own if d.optional and d.package not in resolved]
+            own = [dependency for dependency in own if dependency.package not in off]
+            if off:
+                passed_over.append(f"{package}: gwz-core does not turn on its {', '.join(off)}")
             for dependency in own:
                 version = resolved.get(dependency.package)
                 if version and versions.setdefault(dependency.package, version) != version:
@@ -453,6 +466,7 @@ def run_core(root: Path, module_bazel: Path) -> tuple[list[str], list[str]]:
                     )
         else:
             findings.append(f"gwz-core/Cargo.lock: has no package {package!r}")
+        every += own
         used = build_labels(_read(root / build, "a BUILD file"), CORE_HUB)
         labels |= used
         for name in sorted(used ^ {dependency.package for dependency in own}):
@@ -461,7 +475,7 @@ def run_core(root: Path, module_bazel: Path) -> tuple[list[str], list[str]]:
     more, notes = compare(
         specs, hubs, CORE_HUB, merged(every), versions, labels, whose="gwz-core and gwz-crates"
     )
-    return findings + more, notes
+    return findings + more, notes + passed_over
 
 
 def main() -> int:
