@@ -103,9 +103,9 @@ dependencies = [
 
 [[package]]
 name = "cc"
-version = "1.15.0"
+version = "1.16.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6bcc41d6ea6a5a81790848dd0b869637a838ca83a3947105d9d9e415cb25f915"
+checksum = "7739e4728d64ba8d226aaa7b43327ae0f9c96845bd55e846e2611132900b3be4"
 dependencies = [
  "find-msvc-tools",
  "jobserver",
@@ -304,11 +304,11 @@ dependencies = [
 
 [[package]]
 name = "gwz-copy-contract"
-version = "0.0.12"
+version = "0.0.13"
 
 [[package]]
 name = "gwz-core"
-version = "1.0.22"
+version = "1.0.23"
 dependencies = [
  "cap-fs-ext",
  "cap-std",
@@ -349,11 +349,11 @@ dependencies = [
 
 [[package]]
 name = "gwz-family-model"
-version = "0.0.12"
+version = "0.0.13"
 
 [[package]]
 name = "gwz-family-store"
-version = "0.0.12"
+version = "0.0.13"
 dependencies = [
  "gwz-family-model",
  "gwz-family-store-contract",
@@ -364,21 +364,21 @@ dependencies = [
 
 [[package]]
 name = "gwz-family-store-contract"
-version = "0.0.12"
+version = "0.0.13"
 dependencies = [
  "gwz-family-model",
 ]
 
 [[package]]
 name = "gwz-history-check"
-version = "0.0.12"
+version = "0.0.13"
 dependencies = [
  "gwz-repo-contract",
 ]
 
 [[package]]
 name = "gwz-local-disposal"
-version = "0.0.12"
+version = "0.0.13"
 dependencies = [
  "gwz-family-model",
  "gwz-family-store-contract",
@@ -388,7 +388,7 @@ dependencies = [
 
 [[package]]
 name = "gwz-local-import"
-version = "0.0.12"
+version = "0.0.13"
 dependencies = [
  "gwz-family-model",
  "gwz-repo-contract",
@@ -396,7 +396,7 @@ dependencies = [
 
 [[package]]
 name = "gwz-local-testrepo"
-version = "0.0.12"
+version = "0.0.13"
 dependencies = [
  "git2",
  "gwz-repo-contract",
@@ -405,7 +405,7 @@ dependencies = [
 
 [[package]]
 name = "gwz-refcopy"
-version = "0.0.12"
+version = "0.0.13"
 dependencies = [
  "gwz-copy-contract",
  "libc",
@@ -416,18 +416,18 @@ dependencies = [
 
 [[package]]
 name = "gwz-repo-contract"
-version = "0.0.12"
+version = "0.0.13"
 
 [[package]]
 name = "gwz-repo-factory"
-version = "0.0.12"
+version = "0.0.13"
 dependencies = [
  "gwz-repo-contract",
 ]
 
 [[package]]
 name = "gwz-repo-inspect"
-version = "0.0.12"
+version = "0.0.13"
 dependencies = [
  "git2",
  "gwz-repo-contract",
@@ -436,14 +436,14 @@ dependencies = [
 
 [[package]]
 name = "gwz-work-detector"
-version = "0.0.12"
+version = "0.0.13"
 dependencies = [
  "gwz-repo-contract",
 ]
 
 [[package]]
 name = "gwz-workspace-install"
-version = "0.0.12"
+version = "0.0.13"
 dependencies = [
  "gwz-copy-contract",
  "gwz-family-model",
