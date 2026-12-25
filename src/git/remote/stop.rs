@@ -11,9 +11,8 @@ use crate::model::{ErrorCode, ModelError, ModelResult};
 
 /// Fails once the operation is cancelled or out of time.
 pub(crate) fn check(call: &CallContext) -> ModelResult<()> {
-    call.check().map_err(|failure| {
-        ModelError::new(remote_failure::code(failure.kind()), failure.to_string())
-    })
+    call.check()
+        .map_err(|failure| remote_failure::carried_error(&failure))
 }
 
 /// Tells `Cancel::cancel` for as long as it lives that the operation will see a

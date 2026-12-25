@@ -1,7 +1,8 @@
 use super::transport_observations::TransportAttempt;
 use super::*;
+use crate::git::remote::subtransport::Subtransport;
 use crate::git::remote_failure::unanswered_sign_in;
-use gwz_connect::CallContext;
+use gwz_connect::{CallContext, Choice, Shape};
 use gwz_credentials::HelperError;
 use gwz_process::Program;
 use std::sync::Arc;
@@ -91,7 +92,7 @@ pub(crate) fn remote_fetch_options(
     call: &CallContext,
     backend: &Git2Backend,
     identity: Option<identity::SelectedIdentity>,
-    attempt: Option<TransportAttempt>,
+    attempt: &TransportAttempt,
     server: &Server,
 ) -> git2::FetchOptions<'static> {
     fetch_options_with_progress(call, backend, identity, attempt, server, None)
@@ -101,7 +102,7 @@ pub(crate) fn fetch_options_with_progress<'a>(
     call: &CallContext,
     backend: &Git2Backend,
     identity: Option<identity::SelectedIdentity>,
-    attempt: Option<TransportAttempt>,
+    attempt: &TransportAttempt,
     server: &Server,
     progress: Option<&'a dyn Fn(crate::GitTransferProgress)>,
 ) -> git2::FetchOptions<'a> {
@@ -135,7 +136,7 @@ pub(crate) fn remote_push_options<'a>(
     call: &CallContext,
     backend: &Git2Backend,
     identity: Option<identity::SelectedIdentity>,
-    attempt: Option<TransportAttempt>,
+    attempt: &TransportAttempt,
     server: &Server,
     report: &'a PushReport,
 ) -> git2::PushOptions<'a> {
@@ -195,12 +196,13 @@ fn go_on(call: &CallContext) -> Result<(), git2::Error> {
 /// cancelled. A caller that sets another `transfer_progress` keeps to that.
 ///
 /// While they live, libgit2 is taken to be at work with the remote; see
-/// [`Git2Backend::ending_process_with`].
+/// [`Git2Backend::ending_process_with`]. Not if a connector carries the call,
+/// since that returns when it is cancelled.
 pub(crate) fn remote_callbacks<'a>(
     call: &CallContext,
     backend: &Git2Backend,
     identity: Option<identity::SelectedIdentity>,
-    attempt: Option<TransportAttempt>,
+    attempt: &TransportAttempt,
     server: &Server,
 ) -> git2::RemoteCallbacks<'a> {
     let mut callbacks = git2::RemoteCallbacks::new();
@@ -218,8 +220,25 @@ pub(crate) fn remote_callbacks<'a>(
     let mut helper_answered = false;
     // Why no helper answered, once the sign-in of the Windows session was offered.
     let mut session_offered = None;
+    let route = server.route();
+    let process = backend.process.clone().filter(|_| route.is_none());
+    if let Some((connector, shape)) = route {
+        let carrier = Subtransport {
+            connector,
+            shape,
+            call: call.clone(),
+            choice: Choice {
+                identity: identity.as_ref().map(|identity| identity.path.clone()),
+                // The operation itself makes no more calls to a host at a time.
+                per_host: None,
+            },
+            attempt: attempt.clone(),
+            line: Default::default(),
+        };
+        callbacks.smart_transport(shape == Shape::Requests, move |_| Ok(carrier.clone()));
+    }
     let server = server.clone();
-    let process = backend.process.clone();
+    let attempt = attempt.clone();
     let at_work = move |call: &CallContext| {
         let end = Arc::clone(&process.as_ref()?.end);
         Some(call.cancel().on_cancel(move || end()))
@@ -239,14 +258,10 @@ pub(crate) fn remote_callbacks<'a>(
             if let Some(unanswered) = unanswered_sign_in() {
                 return Err(unanswered);
             }
-            if let Some(attempt) = &attempt {
-                attempt.rejected();
-            }
+            attempt.rejected();
         }
         if helper_answered && allowed_types.is_user_pass_plaintext() {
-            if let Some(attempt) = &attempt {
-                attempt.rejected();
-            }
+            attempt.rejected();
             return Err(git2::Error::new(
                 git2::ErrorCode::Auth,
                 git2::ErrorClass::Callback,
@@ -255,9 +270,7 @@ pub(crate) fn remote_callbacks<'a>(
             ));
         }
         if let Some(unanswered) = session_offered.take() {
-            if let Some(attempt) = &attempt {
-                attempt.rejected();
-            }
+            attempt.rejected();
             return Err(unanswered);
         }
         let credential = if let Some(identity) = &identity {
@@ -296,7 +309,7 @@ pub(crate) fn remote_callbacks<'a>(
                 credential => credential,
             }
         };
-        if let (Some(attempt), Ok(credential)) = (&attempt, &credential) {
+        if let Ok(credential) = &credential {
             let kind = credential_kind(credential);
             if !kind.is_username() {
                 let method = if identity.is_some() {

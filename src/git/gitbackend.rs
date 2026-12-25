@@ -32,7 +32,7 @@ mod scoped_support;
 mod stash;
 mod stash_support;
 pub(in crate::git) mod transport;
-mod transport_observations;
+pub(in crate::git) mod transport_observations;
 mod transport_support;
 mod types;
 

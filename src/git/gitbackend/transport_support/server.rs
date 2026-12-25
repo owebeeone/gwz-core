@@ -11,11 +11,12 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::sync::Arc;
 
-use gwz_connect::CallContext;
+use gwz_connect::{CallContext, Connector, Shape};
 use gwz_git_url::{Address, Kind, Platform, parse};
 
-use super::go_on;
+use super::{Git2Backend, go_on};
 use crate::git::remote_failure::leads_elsewhere;
 
 /// The server of one libgit2 call.
@@ -30,21 +31,39 @@ pub(crate) struct Server {
     may_leave: Rc<Cell<bool>>,
     /// Whether redirects lead away from that address.
     pub(crate) elsewhere: bool,
+    connector: Option<Arc<dyn Connector>>,
+    /// How the connector serves the address, and what this call is made for. They
+    /// differ for a clone whose address the settings change.
+    served: Rc<Cell<Option<Shape>>>,
+    shape: Option<Shape>,
 }
 
-/// Runs `work`, a libgit2 call to an address from a repository, or to the one it
-/// sets itself. It must use the [`redirects`](Server::redirects) of the server that
-/// it is given, and its [`unsigned`](Server::unsigned) remote or address.
+/// Runs `work`, a libgit2 call to the address `url`: that of a remote in `repo`, or
+/// of the clone that `work` makes with [`create`](Server::create). It must use the
+/// [`redirects`](Server::redirects) and the [`route`](Server::route) of the server
+/// that it is given, and its [`unsigned`](Server::unsigned) remote or address.
 pub(crate) fn reaching<T>(
+    backend: &Git2Backend,
     call: &CallContext,
-    address: Option<(&git2::Repository, &str)>,
+    repo: Option<&git2::Repository>,
+    url: &str,
     mut work: impl FnMut(&Server) -> Result<T, git2::Error>,
 ) -> Result<T, git2::Error> {
-    let mut server = Server::default();
-    if let Some((repo, url)) = address {
-        server.set(repo, url)?;
+    let mut server = Server {
+        connector: backend.connector.clone(),
+        ..Server::default()
+    };
+    match repo {
+        Some(repo) => server.set(repo, url)?,
+        None => server.serve(&parse(url, Platform::native())),
     }
+    server.shape = server.served.get();
     let mut result = work(&server);
+    // `create` has refused, before anything was contacted.
+    if server.shape != server.served.get() {
+        server.shape = server.served.get();
+        result = work(&server);
+    }
     // libgit2 follows only the first request, so nothing has been done yet.
     if server.may_leave.get() && result.as_ref().err().is_some_and(leads_elsewhere) {
         go_on(call)?;
@@ -82,6 +101,17 @@ fn refused(problem: &str) -> git2::Error {
 }
 
 impl Server {
+    /// The connector that carries this call, and how, unless libgit2 itself does.
+    pub(crate) fn route(&self) -> Option<(Arc<dyn Connector>, Shape)> {
+        Some((Arc::clone(self.connector.as_ref()?), self.shape?))
+    }
+
+    fn serve(&self, address: &Address) {
+        let connector = self.connector.as_ref();
+        self.served
+            .set(connector.and_then(|connector| connector.shape(address)));
+    }
+
     pub(crate) fn redirects(&self) -> git2::RemoteRedirect {
         if self.elsewhere {
             git2::RemoteRedirect::Initial
@@ -138,6 +168,9 @@ impl Server {
     ) -> Result<git2::Remote<'repo>, git2::Error> {
         let remote = repo.remote(name, url)?;
         self.set(repo, remote.url()?)?;
+        if self.served.get() != self.shape {
+            return Err(refused("the settings change how the address is reached"));
+        }
         let Some(url) = without_user(remote.url()?).filter(|_| self.elsewhere) else {
             return Ok(remote);
         };
@@ -178,6 +211,7 @@ impl Server {
             *self.problem.borrow_mut() = Some(problem);
             return Err(error);
         }
+        self.serve(&address);
         *self.address.borrow_mut() = Some(address);
         Ok(())
     }

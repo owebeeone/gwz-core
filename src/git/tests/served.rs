@@ -1,0 +1,154 @@
+//! A connector to the repositories in a folder, for tests: plain Git answers.
+
+use std::io::{Read as _, Write as _};
+use std::path::PathBuf;
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
+use gwz_connect::{
+    CallContext, Choice, Connector, Exchange, Failure, FailureKind, IdentityKind, Report, Service,
+    Shape,
+};
+use gwz_git_url::{Address, Kind};
+
+/// Serves SSH addresses as one conversation and `http://` ones request by request,
+/// whatever their host. Others it does not serve.
+pub(crate) struct Served {
+    folder: PathBuf,
+    pub(crate) opened: Mutex<Vec<Service>>,
+    /// The key files that the choices named.
+    pub(crate) chosen: Mutex<Vec<Option<PathBuf>>>,
+    pub(crate) finished: Arc<AtomicUsize>,
+}
+
+impl Served {
+    pub(crate) fn new(folder: impl Into<PathBuf>) -> Arc<Self> {
+        Arc::new(Self {
+            folder: folder.into(),
+            opened: Mutex::default(),
+            chosen: Mutex::default(),
+            finished: Arc::default(),
+        })
+    }
+}
+
+fn lost(error: impl std::error::Error + Send + Sync + 'static) -> Failure {
+    Failure::new(FailureKind::ConnectionLost, "the child is gone").with_source(error)
+}
+
+impl Connector for Served {
+    fn shape(&self, address: &Address) -> Option<Shape> {
+        match address.kind() {
+            Kind::Ssh | Kind::Scp => Some(Shape::Conversation),
+            Kind::Http => Some(Shape::Requests),
+            _ => None,
+        }
+    }
+
+    fn open(
+        &self,
+        context: &CallContext,
+        address: &Address,
+        service: Service,
+        choice: &Choice,
+    ) -> Result<Box<dyn Exchange>, Failure> {
+        context.check()?;
+        self.opened.lock().unwrap().push(service);
+        self.chosen.lock().unwrap().push(choice.identity.clone());
+        let requests = self.shape(address) == Some(Shape::Requests);
+        let (program, list) = match service {
+            Service::UploadPackList => ("upload-pack", true),
+            Service::UploadPack => ("upload-pack", false),
+            Service::ReceivePackList => ("receive-pack", true),
+            Service::ReceivePack => ("receive-pack", false),
+        };
+        assert!(requests || list, "a conversation is opened with its list");
+        let mut command = Command::new("git");
+        command.arg(program);
+        let mut first = Vec::new();
+        if requests {
+            command.arg("--stateless-rpc");
+            if list {
+                command.arg("--advertise-refs");
+                let title = format!("# service=git-{program}\n");
+                first = format!("{:04x}{title}0000", title.len() + 4).into_bytes();
+            }
+        }
+        let mut child = command
+            .arg(self.folder.join(address.path().trim_start_matches('/')))
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", self.folder.join("no-settings"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .map_err(lost)?;
+        Ok(Box::new(Conversation {
+            input: child.stdin.take(),
+            output: child.stdout.take().unwrap(),
+            child,
+            first,
+            requests,
+            identity: choice.identity.as_ref().map(|_| IdentityKind::KeyFile),
+            finished: Arc::clone(&self.finished),
+        }))
+    }
+}
+
+struct Conversation {
+    child: Child,
+    input: Option<ChildStdin>,
+    output: ChildStdout,
+    first: Vec<u8>,
+    requests: bool,
+    identity: Option<IdentityKind>,
+    finished: Arc<AtomicUsize>,
+}
+
+impl Exchange for Conversation {
+    fn read(&mut self, context: &CallContext, buffer: &mut [u8]) -> Result<usize, Failure> {
+        context.check()?;
+        if self.requests {
+            self.input = None;
+        }
+        if self.first.is_empty() {
+            return self.output.read(buffer).map_err(lost);
+        }
+        let count = self.first.len().min(buffer.len());
+        buffer[..count].copy_from_slice(&self.first[..count]);
+        self.first.drain(..count);
+        Ok(count)
+    }
+
+    fn write(&mut self, context: &CallContext, data: &[u8]) -> Result<(), Failure> {
+        context.check()?;
+        let input = self.input.as_mut().expect("a write after the answer");
+        input.write_all(data).map_err(lost)
+    }
+
+    /// The whole answer was read, and Git ends without a complaint.
+    fn finish(&mut self, context: &CallContext) -> Result<(), Failure> {
+        context.check()?;
+        let mut rest = Vec::new();
+        self.output.read_to_end(&mut rest).map_err(lost)?;
+        let status = self.child.wait().map_err(lost)?;
+        assert!(rest.is_empty() && status.success(), "{status}: {rest:?}");
+        self.finished.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+
+    fn report(&self) -> Report {
+        Report {
+            attempts: 1,
+            identity: self.identity,
+            ..Report::default()
+        }
+    }
+}
+
+impl Drop for Conversation {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}

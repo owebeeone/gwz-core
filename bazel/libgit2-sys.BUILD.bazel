@@ -1,0 +1,57 @@
+# The binding in ../git2-rs/libgit2-sys with its own libgit2; see git2.BUILD.bazel.
+load("@rules_rust//cargo:defs.bzl", "cargo_build_script")
+load("@rules_rust//rust:defs.bzl", "rust_library")
+
+_FEATURES = [
+    "https",
+    "libssh2-sys",
+    "openssl-sys",
+    "ssh",
+    "unstable-sha256",
+    "vendored",
+]
+
+# The build script also takes from these where their C headers are.
+_LINKED = [
+    "@gwz_core_crates//:libssh2-sys",
+    "@gwz_core_crates//:libz-sys",
+] + select({
+    "@platforms//os:windows": [],
+    "//conditions:default": ["@gwz_core_crates//:openssl-sys"],
+})
+
+rust_library(
+    name = "libgit2_sys",
+    srcs = ["lib.rs"],
+    crate_features = _FEATURES,
+    edition = "2021",
+    rustc_flags = ["--cap-lints=allow"],
+    version = "0.18.8+1.9.7",
+    deps = _LINKED + [
+        ":build_script",
+        "@gwz_core_crates//:libc",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+cargo_build_script(
+    name = "build_script",
+    srcs = ["build.rs"],
+    crate_features = _FEATURES,
+    crate_root = "build.rs",
+    data = glob([
+        "libgit2/deps/**",
+        "libgit2/include/**",
+        "libgit2/src/**",
+    ]),
+    edition = "2021",
+    link_deps = _LINKED,
+    links = "git2",
+    pkg_name = "gwz-libgit2-sys",
+    rustc_flags = ["--cap-lints=allow"],
+    version = "0.18.8+1.9.7",
+    deps = [
+        "@gwz_core_crates//:cc",
+        "@gwz_core_crates//:pkg-config",
+    ],
+)

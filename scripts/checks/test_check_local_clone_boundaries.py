@@ -614,7 +614,7 @@ class LocalCloneBoundaryTest(unittest.TestCase):
     def test_cross_checkable_list_excludes_every_native_build_closure(self) -> None:
         # LCM1.0c follow-up 3 (deliverable C): the foreign-target clippy step
         # runs on the crates whose declared closure builds no native code.
-        # `git2` reaches libgit2-sys, which needs the target's C toolchain, so
+        # `gwz-git2` reaches gwz-libgit2-sys, which needs the target's C toolchain, so
         # the inspector (normal edge), the fixture crate (its own edge) and
         # anything whose dev closure reaches the fixture crate are excluded;
         # the contract, pure, refcopy and family-store crates are listed.
@@ -642,17 +642,17 @@ class LocalCloneBoundaryTest(unittest.TestCase):
         self.assertIn("--list-cross-checkable", workflow)
         self.assertIn("--target x86_64-pc-windows-msvc", workflow)
         # A synthetic closure. `a` is excluded through its dev edge to `b`,
-        # `b` through its normal edge to `c` (which declares git2), and `e`
-        # through its own dev git2 (`--all-targets` compiles a crate's own dev
+        # `b` through its normal edge to `c` (which declares gwz-git2), and `e`
+        # through its own dev gwz-git2 (`--all-targets` compiles a crate's own dev
         # deps); `d`, one normal edge away from `e`, is not, because a
         # dependency's dev deps are never compiled.
         synthetic = {
             "packages": {
                 "a": {"first_party": [], "third_party": [], "dev_first_party": ["b"], "dev_third_party": []},
                 "b": {"first_party": ["c"], "third_party": [], "dev_first_party": [], "dev_third_party": []},
-                "c": {"first_party": [], "third_party": ["git2"], "dev_first_party": [], "dev_third_party": []},
+                "c": {"first_party": [], "third_party": ["gwz-git2"], "dev_first_party": [], "dev_third_party": []},
                 "d": {"first_party": ["e"], "third_party": [], "dev_first_party": [], "dev_third_party": []},
-                "e": {"first_party": [], "third_party": [], "dev_first_party": [], "dev_third_party": ["git2"]},
+                "e": {"first_party": [], "third_party": [], "dev_first_party": [], "dev_third_party": ["gwz-git2"]},
             }
         }
         for name, entry in synthetic["packages"].items():

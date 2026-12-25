@@ -152,7 +152,11 @@ fn a_cancel_ends_the_process_while_libgit2_works_with_a_remote() {
         let backend = Git2Backend::new()
             .ending_process_with(move || end.store(true, Ordering::SeqCst), || false);
         let call = call();
-        let callbacks = remote_callbacks(&call, &backend, None, None, &Server::default());
+        let operation = crate::TransportOperation::Fetch;
+        let attempt = backend
+            .observations
+            .begin(Path::new(""), "origin", operation, None);
+        let callbacks = remote_callbacks(&call, &backend, None, &attempt, &Server::default());
         let callbacks = at_work.then_some(callbacks);
         assert_eq!(call.cancel().cancel(), at_work);
         assert_eq!(ended.load(Ordering::SeqCst), at_work);

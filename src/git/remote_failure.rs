@@ -8,7 +8,7 @@
 //! a failure on this side of the call, such as a full disk or a locked ref.
 
 use git2::{ErrorClass, ErrorCode as GitCode};
-use gwz_connect::FailureKind;
+use gwz_connect::{Failure, FailureKind};
 
 use crate::model::{ErrorCode, ModelError};
 
@@ -25,6 +25,12 @@ pub(crate) fn remote_error(error: git2::Error, credential_offered: bool) -> Mode
     ModelError::new(code, error_text::message(&error, None))
 }
 
+/// The error for a call that failed in a connector, or by the caller's cancel or
+/// deadline. The kind is known, and libgit2's text plays no part.
+pub(crate) fn carried_error(failure: &Failure) -> ModelError {
+    ModelError::new(code(failure.kind()), failure.to_string())
+}
+
 /// Whether libgit2 refused to follow a redirect to another host, or to an address
 /// that is less safe (`util/net.c:963`, `:973`).
 pub(crate) fn leads_elsewhere(error: &git2::Error) -> bool {
@@ -32,7 +38,7 @@ pub(crate) fn leads_elsewhere(error: &git2::Error) -> bool {
 }
 
 /// The wire code of each kind of failure.
-pub(crate) fn code(kind: FailureKind) -> ErrorCode {
+fn code(kind: FailureKind) -> ErrorCode {
     match kind {
         FailureKind::Unreachable => ErrorCode::RemoteUnreachable,
         FailureKind::TimedOut => ErrorCode::RemoteTimedOut,

@@ -46,6 +46,12 @@ user something run one at a time. A host that a script runs in the background
 gives `None`, for the terminal is then the script's; a hook or a signer that asks
 something fails its command.
 
+`Git2Backend::reaching_remotes_through(connector)` takes a `gwz_connect::Connector`.
+Every remote that it serves is then reached through it and in no other way, clones
+included, and its failures keep their kind. A cancel ends such a call without ending the
+process. libgit2 reaches all other remotes itself, and every remote if no connector is
+given. The `gwz` program gives none.
+
 `git::set_server_timeout_ms(ms)` sets libgit2's process-wide SSH/network server
 timeout. Call it once at process startup before network operations or worker
 threads begin. A positive value prevents stalled SSH handshakes from hanging

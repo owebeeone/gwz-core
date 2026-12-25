@@ -202,7 +202,7 @@ class BazelPinDriftTest(unittest.TestCase):
         self.assertIn("bazel pin drift: ok", result.stdout)
         self.assertIn("6 pin(s) in hub `crates`", result.stdout)
         self.assertIn("in hub `gwz_core_crates` compared", result.stdout)
-        for name in ("clap", "console", "ctrlc", "git2", "rustix", "serde_json", "signal-hook"):
+        for name in ("clap", "console", "ctrlc", "openssl-sys", "rustix", "serde_json", "signal-hook"):
             self.assertIn(f"{name} =", result.stdout)
 
     def test_synthetic_tree_passes(self) -> None:
@@ -407,6 +407,16 @@ class BazelPinDriftTest(unittest.TestCase):
             )
             (home / "BUILD.bazel").write_text('deps = ["@gwz_core_crates//:rustix"]\n', encoding="utf-8")
             edges += lock_package(package, "0.1.0", ["rustix"]) + "\n"
+        # The fork's crates have no BUILD files of their own, and one has a build script.
+        for folder, build in load_gate().FORK_CRATES.items():
+            home = tree.root / folder
+            home.mkdir(parents=True)
+            (home / "Cargo.toml").write_text(
+                f'[package]\nname = "{home.name}"\n\n[build-dependencies]\nrustix = "1"\n', encoding="utf-8"
+            )
+            (tree.root / build).parent.mkdir(exist_ok=True)
+            (tree.root / build).write_text('deps = ["@gwz_core_crates//:rustix"]\n', encoding="utf-8")
+            edges += lock_package(home.name, "0.1.0", ["rustix"]) + "\n"
         lock = "version = 4\n\n" + lock_package("rustix", "1.1.7") + "\n" + edges
         (tree.root / "gwz-core" / "Cargo.lock").write_text(lock, encoding="utf-8")
         return tree
@@ -430,6 +440,12 @@ class BazelPinDriftTest(unittest.TestCase):
         (process / "BUILD.bazel").write_text("deps = []\n", encoding="utf-8")
         self.assert_refused(
             tree.check(), "gwz-crates/crates/gwz-process/BUILD.bazel: `@gwz_core_crates//:rustix` is missing"
+        )
+
+        tree = self.core_tree()
+        (tree.root / "gwz-core/bazel/git2.BUILD.bazel").write_text("deps = []\n", encoding="utf-8")
+        self.assert_refused(
+            tree.check(), "gwz-core/bazel/git2.BUILD.bazel: `@gwz_core_crates//:rustix` is missing"
         )
 
     def test_path_and_dev_dependencies_are_not_hub_members(self) -> None:

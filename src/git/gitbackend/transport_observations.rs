@@ -1,7 +1,11 @@
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
+use gwz_connect::{Failure, FailureKind, IdentityKind, Report};
+
 use super::transport_support::identity::{SelectedIdentity, Source};
+use crate::git::remote_failure;
+use crate::model::ModelError;
 
 /// Observations belong to one operation; snapshots contain public metadata only.
 #[derive(Clone, Debug, Default)]
@@ -17,7 +21,11 @@ impl PartialEq for TransportObservations {
 impl Eq for TransportObservations {}
 
 #[derive(Clone, Debug)]
-pub(crate) struct TransportAttempt(Arc<Mutex<crate::TransportObservation>>);
+pub(crate) struct TransportAttempt {
+    row: Arc<Mutex<crate::TransportObservation>>,
+    /// Why the connector that carried the call failed.
+    failure: Arc<Mutex<Option<Failure>>>,
+}
 
 impl TransportObservations {
     pub fn snapshot(&self) -> Vec<crate::TransportObservation> {
@@ -27,7 +35,7 @@ impl TransportObservations {
             .iter()
             .map(|attempt| {
                 attempt
-                    .0
+                    .row
                     .lock()
                     .unwrap_or_else(|error| error.into_inner())
                     .clone()
@@ -42,7 +50,10 @@ impl TransportObservations {
             .lock()
             .unwrap_or_else(|error| error.into_inner())
             .retain(|attempt| {
-                let row = attempt.0.lock().unwrap_or_else(|error| error.into_inner());
+                let row = attempt
+                    .row
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner());
                 row.operation != crate::TransportOperation::Clone || row.repository_path != path
             });
     }
@@ -74,7 +85,10 @@ impl TransportObservations {
             authenticated: None,
             public_key_fingerprint: None,
         };
-        let attempt = TransportAttempt(Arc::new(Mutex::new(row)));
+        let attempt = TransportAttempt {
+            row: Arc::new(Mutex::new(row)),
+            failure: Default::default(),
+        };
         self.rows
             .lock()
             .unwrap_or_else(|error| error.into_inner())
@@ -85,23 +99,49 @@ impl TransportObservations {
 
 impl TransportAttempt {
     pub(crate) fn offered(&self, method: crate::TransportCredentialMethod) {
-        let mut row = self.0.lock().unwrap_or_else(|error| error.into_inner());
+        let mut row = self.row.lock().unwrap_or_else(|error| error.into_inner());
         row.credential_method = method;
         row.credential_offered = true;
     }
     pub(crate) fn rejected(&self) {
-        self.0
+        self.row
             .lock()
             .unwrap_or_else(|error| error.into_inner())
             .authenticated = Some(false);
     }
+    /// The connector signed in, or needed not to.
+    pub(crate) fn reached(&self, report: &Report) {
+        match report.identity {
+            Some(IdentityKind::Agent) => self.offered(crate::TransportCredentialMethod::Agent),
+            Some(IdentityKind::KeyFile) => self.offered(crate::TransportCredentialMethod::File),
+            Some(IdentityKind::Password) => self.offered(crate::TransportCredentialMethod::Unknown),
+            None => {}
+        }
+    }
+    /// The connector failed, and libgit2 will give up the call.
+    pub(crate) fn broken(&self, failure: Failure) {
+        if failure.kind() == FailureKind::SignInRefused {
+            self.rejected();
+        }
+        *self
+            .failure
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) = Some(failure);
+    }
     /// The error for the libgit2 call this attempt made.
-    pub(crate) fn failed(&self, error: git2::Error) -> crate::model::ModelError {
-        let row = self.0.lock().unwrap_or_else(|error| error.into_inner());
-        crate::git::remote_failure::remote_error(error, row.credential_offered)
+    pub(crate) fn failed(&self, error: git2::Error) -> ModelError {
+        let failure = self
+            .failure
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if let Some(failure) = &*failure {
+            return remote_failure::carried_error(failure);
+        }
+        let row = self.row.lock().unwrap_or_else(|error| error.into_inner());
+        remote_failure::remote_error(error, row.credential_offered)
     }
     pub(crate) fn succeeded(&self) {
-        let mut row = self.0.lock().unwrap_or_else(|error| error.into_inner());
+        let mut row = self.row.lock().unwrap_or_else(|error| error.into_inner());
         if row.credential_offered {
             row.authenticated = Some(true);
         }

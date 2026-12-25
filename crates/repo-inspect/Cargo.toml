@@ -26,7 +26,7 @@ path = "src/lib.rs"
 [dependencies]
 gwz-git-url = { path = "../../../gwz-crates/crates/gwz-git-url", version = "0.1.0" }
 gwz-repo-contract = { path = "../repo-contract", version = "0.0.12" }
-git2 = { version = "0.21", default-features = false, features = ["unstable-sha256"] }
+git2 = { package = "gwz-git2", path = "../../../git2-rs", version = "=0.21.0", default-features = false, features = ["unstable-sha256"] }
 
 [dev-dependencies]
 gwz-repo-contract = { path = "../repo-contract", features = ["contract-tests"] }

@@ -112,9 +112,10 @@ fn a_call_that_is_led_elsewhere_is_made_again_without_a_sign_in() {
         git2::Error::new(git2::ErrorCode::GenericError, git2::ErrorClass::Net, text)
     };
     let (_folder, repo) = repository();
-    let address = Some((&repo, "http://a/r"));
+    let backend = Git2Backend::new();
+    let (address, url) = (Some(&repo), "http://a/r");
     let mut rounds = Vec::new();
-    let result = reaching(&call, address, |server| {
+    let result = reaching(&backend, &call, address, url, |server| {
         rounds.push(server.elsewhere);
         if server.elsewhere {
             Ok(7)
@@ -127,7 +128,7 @@ fn a_call_that_is_led_elsewhere_is_made_again_without_a_sign_in() {
         let mut config = repo.config().unwrap();
         config.set_str("http.followRedirects", value).unwrap();
         let mut rounds = 0;
-        let result: Result<(), _> = reaching(&call, address, |_| {
+        let result: Result<(), _> = reaching(&backend, &call, address, url, |_| {
             rounds += 1;
             Err(elsewhere())
         });
@@ -137,7 +138,7 @@ fn a_call_that_is_led_elsewhere_is_made_again_without_a_sign_in() {
     let mut config = repo.config().unwrap();
     config.remove("http.followRedirects").unwrap();
     // A cancel in between ends it.
-    let result: Result<(), _> = reaching(&call, address, |_| {
+    let result: Result<(), _> = reaching(&backend, &call, address, url, |_| {
         call.cancel().cancel();
         Err(elsewhere())
     });

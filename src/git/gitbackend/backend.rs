@@ -22,6 +22,7 @@ pub struct Git2Repository {
     pub(crate) observations: super::transport_observations::TransportObservations,
     pub(crate) programs: crate::git::programs::Programs,
     pub(crate) process: Option<Process>,
+    pub(crate) connector: Option<std::sync::Arc<dyn gwz_connect::Connector>>,
 }
 
 /// Compatibility name for existing callers.
@@ -56,6 +57,7 @@ impl Git2Backend {
             observations: Default::default(),
             programs: Default::default(),
             process: None,
+            connector: None,
         }
     }
 
@@ -97,6 +99,18 @@ impl Git2Backend {
                 end: std::sync::Arc::new(end),
                 interrupted: std::sync::Arc::new(interrupted),
             }),
+            ..self
+        }
+    }
+
+    /// The same backend, reaching every remote that `connector` serves through it and
+    /// in no other way. libgit2 reaches the others itself.
+    pub fn reaching_remotes_through(
+        self,
+        connector: std::sync::Arc<dyn gwz_connect::Connector>,
+    ) -> Self {
+        Self {
+            connector: Some(connector),
             ..self
         }
     }

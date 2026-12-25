@@ -15,7 +15,7 @@ rust_library(
     deps = [
         "//gwz-core/crates/repo-contract:gwz_repo_contract",
         "//gwz-crates/crates/gwz-git-url:gwz_git_url",
-        "@gwz_core_crates//:git2",
+        "@gwz_git2//:git2",
     ],
     visibility = ["//gwz-core:__subpackages__"],
 )

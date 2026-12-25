@@ -9,8 +9,9 @@ direct crates.io dependencies are pinned BY HAND there
 Cargo lock resolved it to and with the features the manifests request:
 
 - hub `crates`: `gwz-cli`, against `//:Cargo.lock`;
-- hub `gwz_core_crates`: `gwz-core`, `gwz-core/crates/*` and
-  `gwz-crates/crates/*`, against `//gwz-core:Cargo.lock`. Their features are
+- hub `gwz_core_crates`: `gwz-core`, `gwz-core/crates/*`,
+  `gwz-crates/crates/*` and the fork of git2 in `git2-rs`, against
+  `//gwz-core:Cargo.lock`. Their features are
   added up, as Cargo does. It is compared if it is a `from_specs` hub.
 
 Cargo and Bazel agree only while those pins are kept in step; a comment in
@@ -28,11 +29,13 @@ What the gate compares for each hub:
   resolves to its `package`), with each one's `features` and
   `default-features`. `[dev-dependencies]` and `[build-dependencies]` are not
   hub members: the BUILD files declare no `rust_test`, so the hub mirrors
-  exactly what the `rust_library` targets consume.
+  exactly what the `rust_library` targets consume. The fork's build script is
+  built too, so its `[build-dependencies]` are members.
 - the Cargo lock: the version each direct dependency resolved to, read off the
   crate's own dependency edges (`name` or `name version` when the lock holds
   two versions of it).
-- the `BUILD.bazel` beside each manifest (optional for gwz-cli): the
+- the `BUILD.bazel` beside each manifest (optional for gwz-cli), or for the fork
+  the file in `gwz-core/bazel`: the
   `@<hub>//:<name>` labels, inside a `select` too, must be exactly the
   dependencies of that manifest.
 
@@ -73,6 +76,11 @@ DEFAULT_HUB = "crates"
 CORE_HUB = "gwz_core_crates"
 CORE_DIR = "gwz-core"
 CORE_CRATES = (CORE_DIR, "gwz-core/crates/*", "gwz-crates/crates/*")
+# Where the fork's crates are, and what builds them.
+FORK_CRATES = {
+    "git2-rs": "gwz-core/bazel/git2.BUILD.bazel",
+    "git2-rs/libgit2-sys": "gwz-core/bazel/libgit2-sys.BUILD.bazel",
+}
 MODULE_BAZEL = "MODULE.bazel"
 CARGO_LOCK = "Cargo.lock"
 CLI_DIR = "gwz-cli"
@@ -192,7 +200,9 @@ def merged(dependencies: list[DirectDependency]) -> list[DirectDependency]:
     return list(found.values())
 
 
-def parse_manifest(text: str, path: Path) -> tuple[str, list[DirectDependency]]:
+def parse_manifest(
+    text: str, path: Path, kinds: tuple[str, ...] = ("dependencies",)
+) -> tuple[str, list[DirectDependency]]:
     """The package name and its direct registry dependencies, on any system."""
     try:
         table = tomllib.loads(text)
@@ -203,7 +213,7 @@ def parse_manifest(text: str, path: Path) -> tuple[str, list[DirectDependency]]:
         raise GateError(f"{path}: no [package] name")
     dependencies: list[DirectDependency] = []
     tables = [table, *table.get("target", {}).values()]
-    entries = [entry for part in tables for entry in part.get("dependencies", {}).items()]
+    entries = [entry for part in tables for kind in kinds for entry in part.get(kind, {}).items()]
     for key, value in entries:
         if isinstance(value, str):
             dependencies.append(DirectDependency(key, value, (), True))
@@ -424,9 +434,13 @@ def run_core(root: Path, module_bazel: Path) -> tuple[list[str], list[str]]:
     versions: dict[str, str] = {}
     labels: set[str] = set()
     manifests = [m for part in CORE_CRATES for m in sorted(root.glob(f"{part}/{CLI_MANIFEST}"))]
+    manifests += [root / part / CLI_MANIFEST for part in FORK_CRATES]
     for manifest in manifests:
         where = manifest.parent.relative_to(root).as_posix()
-        package, own = parse_manifest(_read(manifest, "a manifest"), manifest)
+        kinds, build = ("dependencies",), f"{where}/{CLI_BUILD}"
+        if where in FORK_CRATES:
+            kinds, build = ("dependencies", "build-dependencies"), FORK_CRATES[where]
+        package, own = parse_manifest(_read(manifest, "a manifest"), manifest, kinds)
         every += own
         if any(entry.get("name") == package for entry in lock["package"]):
             resolved = resolved_versions(lock, package, path)
@@ -439,13 +453,11 @@ def run_core(root: Path, module_bazel: Path) -> tuple[list[str], list[str]]:
                     )
         else:
             findings.append(f"gwz-core/Cargo.lock: has no package {package!r}")
-        used = build_labels(_read(manifest.with_name(CLI_BUILD), "a BUILD file"), CORE_HUB)
+        used = build_labels(_read(root / build, "a BUILD file"), CORE_HUB)
         labels |= used
         for name in sorted(used ^ {dependency.package for dependency in own}):
             fault = "is not a dependency of" if name in used else "is missing, and is one of"
-            findings.append(f"{where}/BUILD.bazel: `@{CORE_HUB}//:{name}` {fault} its Cargo.toml")
-    if not manifests:
-        raise GateError(f"no manifests of hub `{CORE_HUB}` below {root}")
+            findings.append(f"{build}: `@{CORE_HUB}//:{name}` {fault} {where}/Cargo.toml")
     more, notes = compare(
         specs, hubs, CORE_HUB, merged(every), versions, labels, whose="gwz-core and gwz-crates"
     )

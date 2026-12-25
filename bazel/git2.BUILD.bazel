@@ -1,0 +1,36 @@
+# The project's fork of git2, ../git2-rs, which has no Bazel files of its own. MODULE.bazel
+# makes a repository of it. The features are those that gwz-core/Cargo.toml asks for.
+# scripts/checks/check_bazel_pin_drift.py compares the labels with the fork's manifest.
+load("@rules_rust//rust:defs.bzl", "rust_library")
+
+rust_library(
+    name = "git2",
+    srcs = glob(["src/**/*.rs"]),
+    crate_features = [
+        "cred",
+        "https",
+        "openssl-probe",
+        "openssl-sys",
+        "ssh",
+        "unstable-sha256",
+        "vendored-libgit2",
+    ],
+    crate_root = "src/lib.rs",
+    edition = "2021",
+    rustc_flags = ["--cap-lints=allow"],
+    version = "0.21.0",
+    deps = [
+        "@gwz_core_crates//:bitflags",
+        "@gwz_core_crates//:libc",
+        "@gwz_core_crates//:log",
+        "@gwz_core_crates//:url",
+        "@gwz_libgit2_sys//:libgit2_sys",
+    ] + select({
+        "@platforms//os:linux": [
+            "@gwz_core_crates//:openssl-probe",
+            "@gwz_core_crates//:openssl-sys",
+        ],
+        "//conditions:default": [],
+    }),
+    visibility = ["//visibility:public"],
+)

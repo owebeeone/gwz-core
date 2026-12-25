@@ -10,6 +10,7 @@ use crate::model::ModelResult;
 
 mod native;
 mod stop;
+pub(in crate::git) mod subtransport;
 
 pub(crate) use stop::{check, hear, listed};
 

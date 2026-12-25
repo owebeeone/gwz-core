@@ -1,0 +1,330 @@
+//! Remotes that a connector serves: every call goes through it, none by libgit2's
+//! own transports, and why a call failed is not taken from a text.
+
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use gwz_connect::{CallContext, Cancel, FailureKind, Service, Shape};
+use gwz_connect_testkit::{Fake, Step};
+
+use super::served::Served;
+use super::*;
+use crate::model::ErrorCode;
+use crate::test_backend::{CloneRepo, call};
+
+/// Neither host exists, so only a connector reaches them.
+const HOSTS: [&str; 2] = ["ssh://git@nowhere.invalid/", "http://nowhere.invalid/"];
+
+/// A repository with `count` commits on `main`, a tag, and a bare copy of it.
+fn repositories(temp: &TempDir, count: usize) -> std::path::PathBuf {
+    let source = temp.path().join("source");
+    Git2Backend::new().create_repo(&source).unwrap();
+    let mut parents = Vec::new();
+    for number in 0..count {
+        let text = number.to_string();
+        let id = commit_file(&source, "file", &text, &text, &parents).unwrap();
+        parents = vec![id.parse().unwrap()];
+    }
+    run_git(&source, &["tag", "one"]);
+    let served = temp.path().join("served");
+    std::fs::create_dir(&served).unwrap();
+    let bare = served.join("r.git");
+    let paths = [source.to_str().unwrap(), bare.to_str().unwrap()];
+    run_git(temp.path(), &["clone", "-q", "--bare", paths[0], paths[1]]);
+    source
+}
+
+fn through(connector: Arc<Served>) -> Git2Backend {
+    Git2Backend::new().reaching_remotes_through(connector)
+}
+
+#[test]
+fn every_call_goes_through_the_connector_and_opens_what_it_needs() {
+    use Service::*;
+    for (host, requests) in HOSTS.into_iter().zip([false, true]) {
+        let temp = TempDir::new("served");
+        let source = repositories(&temp, 3);
+        let served = Served::new(temp.path().join("served"));
+        let backend = through(Arc::clone(&served));
+        let url = format!("{host}r.git");
+        // A conversation is opened once, and requests one by one.
+        let opened = |list: Service, request: Option<Service>| {
+            let got = std::mem::take(&mut *served.opened.lock().unwrap());
+            assert_eq!(got[0], list, "{url}: {got:?}");
+            let more = request.filter(|_| requests);
+            assert_eq!(got.len() > 1, more.is_some(), "{url}: {got:?}");
+            assert!(got[1..].iter().all(|it| Some(*it) == more), "{got:?}");
+            assert_eq!(served.finished.swap(0, Ordering::SeqCst), got.len());
+        };
+
+        let clone = temp.path().join("clone");
+        let cloned = backend.clone_repo(&call(), &url, &clone).unwrap();
+        assert_eq!(cloned.head.commit, backend.head(&source).unwrap().commit);
+        opened(UploadPackList, Some(UploadPack));
+
+        let refs = backend.ls_remote(&call(), &clone, "origin").unwrap();
+        assert!(refs.iter().any(|it| it.name == "refs/tags/one"), "{refs:?}");
+        opened(UploadPackList, None);
+        let named = backend.ls_remote_url(&call(), &clone, &url, "origin", None);
+        assert_eq!(named.unwrap(), refs);
+        opened(UploadPackList, None);
+
+        // Nothing new.
+        backend.fetch(&call(), &clone, "origin").unwrap();
+        opened(UploadPackList, None);
+
+        let parents = [cloned.head.commit.unwrap().parse().unwrap()];
+        let new = commit_file(&source, "file", "new", "new", &parents).unwrap();
+        run_git(&source, &["tag", "two"]);
+        backend.add_remote(&source, "origin", &url).unwrap();
+        for refspec in ["refs/heads/main", "refs/tags/two"] {
+            let refspec = format!("+{refspec}:{refspec}");
+            backend.push(&call(), &source, "origin", &refspec).unwrap();
+            opened(ReceivePackList, Some(ReceivePack));
+        }
+        backend.fetch(&call(), &clone, "origin").unwrap();
+        opened(UploadPackList, Some(UploadPack));
+        backend.tag_fetch(&call(), &clone, "origin").unwrap();
+        served.opened.lock().unwrap().clear();
+        served.finished.store(0, Ordering::SeqCst);
+        let copy = git2::Repository::open(&clone).unwrap();
+        for name in ["refs/remotes/origin/main", "refs/tags/two"] {
+            let target = copy.find_reference(name).unwrap().target();
+            assert_eq!(target.unwrap().to_string(), new, "{name}");
+        }
+
+        let file = backend.read_remote_file(&call(), &url, "origin", "file");
+        assert_eq!(file.unwrap().unwrap(), b"new");
+        opened(UploadPackList, Some(UploadPack));
+    }
+}
+
+/// More commits on both sides than libgit2 names in one round.
+#[test]
+fn a_fetch_of_several_rounds_finds_what_both_sides_have() {
+    for host in HOSTS {
+        let temp = TempDir::new("rounds");
+        let source = repositories(&temp, 2);
+        let served = Served::new(temp.path().join("served"));
+        let backend = through(Arc::clone(&served));
+        let clone = temp.path().join("clone");
+        let url = format!("{host}r.git");
+        let base = backend
+            .clone_repo(&call(), &url, &clone)
+            .unwrap()
+            .head
+            .commit;
+        for (repo, name) in [(&clone, "ours"), (&source, "theirs")] {
+            let mut parents = vec![base.as_ref().unwrap().parse().unwrap()];
+            for number in 0..300 {
+                let text = format!("{name} {number}");
+                let id = commit_file(repo, "file", &text, &text, &parents).unwrap();
+                parents = vec![id.parse().unwrap()];
+            }
+        }
+        backend.add_remote(&source, "origin", &url).unwrap();
+        backend
+            .push(
+                &call(),
+                &source,
+                "origin",
+                "refs/heads/main:refs/heads/main",
+            )
+            .unwrap();
+        served.opened.lock().unwrap().clear();
+        backend.fetch(&call(), &clone, "origin").unwrap();
+        let opened = served.opened.lock().unwrap().len();
+        // The list, and more than one request; or one conversation.
+        assert_eq!(opened > 2, host == HOSTS[1], "{host}: {opened}");
+        assert!(opened > 2 || opened == 1, "{host}: {opened}");
+        let copy = git2::Repository::open(&clone).unwrap();
+        let got = copy.find_reference("refs/remotes/origin/main").unwrap();
+        let head = backend.head(&source).unwrap().commit;
+        assert_eq!(got.target().map(|id| id.to_string()), head);
+    }
+}
+
+/// The settings may lead a clone to an address that is reached in another way.
+#[test]
+fn a_clone_that_the_settings_send_elsewhere_still_uses_the_connector() {
+    let test = "git::tests::g22::a_clone_that_the_settings_send_elsewhere_still_uses_the_connector";
+    let temp = TempDir::new("served-rules");
+    let settings = format!(
+        "[url \"{}\"]\n\tinsteadOf = http://ssh.invalid/\n\tinsteadOf = file:///no/\n\
+         [url \"{}\"]\n\tinsteadOf = ssh://http.invalid/\n",
+        HOSTS[0], HOSTS[1]
+    );
+    std::fs::write(temp.path().join(".gitconfig"), settings).unwrap();
+    let home = temp.path().as_os_str();
+    if !child::in_child(
+        test,
+        &[
+            ("HOME", home),
+            ("USERPROFILE", home),
+            ("XDG_CONFIG_HOME", home),
+            ("GIT_CONFIG_NOSYSTEM", "1".as_ref()),
+        ],
+    ) {
+        return;
+    }
+    repositories(&temp, 1);
+    let served = Served::new(temp.path().join("served"));
+    let backend = through(Arc::clone(&served));
+    for (number, url) in ["http://ssh.invalid/", "file:///no/", "ssh://http.invalid/"]
+        .into_iter()
+        .enumerate()
+    {
+        let clone = temp.path().join(number.to_string());
+        let url = format!("{url}r.git");
+        backend.clone_repo(&call(), &url, &clone).unwrap();
+        // The first try has contacted nothing.
+        let opened = std::mem::take(&mut *served.opened.lock().unwrap());
+        assert_eq!(opened.len(), [1, 1, 2][number], "{url}: {opened:?}");
+    }
+}
+
+#[test]
+fn an_address_that_the_connector_does_not_serve_is_reached_as_before() {
+    let temp = TempDir::new("not-served");
+    let source = repositories(&temp, 1);
+    let served = Served::new(temp.path().join("served"));
+    let backend = through(Arc::clone(&served));
+    let clone = temp.path().join("clone");
+    let url = temp.path().join("served/r.git");
+    let cloned = backend.clone_repo(&call(), url.to_str().unwrap(), &clone);
+    assert_eq!(
+        cloned.unwrap().head.commit,
+        backend.head(&source).unwrap().commit
+    );
+    let git = backend.ls_remote_url(&call(), &clone, "git://127.0.0.1:1/r", "origin", None);
+    assert_eq!(git.unwrap_err().code, ErrorCode::RemoteUnreachable);
+    assert!(served.opened.lock().unwrap().is_empty());
+}
+
+#[test]
+fn the_configured_key_goes_to_the_connector_and_its_use_is_reported() {
+    let temp = TempDir::new("served-key");
+    let source = repositories(&temp, 1);
+    let key = temp.path().join("key");
+    std::fs::write(&key, "not read").unwrap();
+    let served = Served::new(temp.path().join("served"));
+    let backend = through(Arc::clone(&served));
+    let url = format!("{}r.git", HOSTS[0]);
+    backend.add_remote(&source, "origin", &url).unwrap();
+    backend
+        .set_remote_identity(&source, "origin", key.to_str())
+        .unwrap();
+    backend.ls_remote(&call(), &source, "origin").unwrap();
+    let chosen = served.chosen.lock().unwrap().remove(0).unwrap();
+    assert_eq!(chosen.file_name(), key.file_name());
+    let row = backend.observations.snapshot().remove(0);
+    assert_eq!(
+        row.credential_method,
+        crate::TransportCredentialMethod::File
+    );
+    assert_eq!(row.authenticated, Some(true));
+}
+
+/// Each call that contacts a remote, on a repository whose `origin` is at `url`.
+fn calls(backend: &Git2Backend, call: &CallContext, repo: &Path, url: &str) -> Vec<ErrorCode> {
+    let clone = repo.with_extension("clone");
+    let codes = [
+        backend.clone_repo(call, url, &clone).map(drop),
+        backend.fetch(call, repo, "origin").map(drop),
+        backend.tag_fetch(call, repo, "origin").map(drop),
+        backend.ls_remote(call, repo, "origin").map(drop),
+        backend
+            .ls_remote_url(call, repo, url, "origin", None)
+            .map(drop),
+        backend
+            .read_remote_file(call, url, "origin", "file")
+            .map(drop),
+        backend
+            .push(call, repo, "origin", "refs/heads/main:refs/heads/main")
+            .map(drop),
+    ]
+    .map(|result| result.unwrap_err().code)
+    .to_vec();
+    assert!(!clone.exists());
+    codes
+}
+
+#[test]
+fn a_failure_of_the_connector_keeps_its_kind() {
+    let temp = TempDir::new("served-kinds");
+    let repo = repositories(&temp, 1);
+    let url = format!("{}r.git", HOSTS[0]);
+    Git2Backend::new()
+        .add_remote(&repo, "origin", &url)
+        .unwrap();
+    for (kind, code) in [
+        (FailureKind::Unreachable, ErrorCode::RemoteUnreachable),
+        (FailureKind::TimedOut, ErrorCode::RemoteTimedOut),
+        (FailureKind::ConnectionLost, ErrorCode::ConnectionLost),
+        (FailureKind::SignInRefused, ErrorCode::SignInRefused),
+        (
+            FailureKind::ServerIdentity,
+            ErrorCode::ServerIdentityRefused,
+        ),
+        (FailureKind::ServerRefused, ErrorCode::RemoteRejected),
+        (FailureKind::Protocol, ErrorCode::RemoteProtocolError),
+        (FailureKind::Busy, ErrorCode::RemoteBusy),
+    ] {
+        for shape in [Shape::Conversation, Shape::Requests] {
+            for list in [None, Some(&b"00"[..])] {
+                let fake = Fake::new(shape, move |_, _| match list {
+                    // While it is opened, and in the middle of the list.
+                    None => vec![Step::Fail(kind)],
+                    Some(list) => vec![Step::Open, Step::Answer(list.into()), Step::Fail(kind)],
+                });
+                let backend = Git2Backend::new().reaching_remotes_through(Arc::new(fake));
+                let codes = calls(&backend, &call(), &repo, &url);
+                assert_eq!(codes, vec![code; 7], "{shape:?} {list:?}");
+                // Only a refusal says that a sign-in failed.
+                let refused = backend.observations.snapshot();
+                let refused = refused.iter().all(|row| row.authenticated == Some(false));
+                assert_eq!(refused, kind == FailureKind::SignInRefused);
+            }
+        }
+    }
+}
+
+/// The process need not end for it, as it must when libgit2 has the connection.
+#[test]
+fn a_cancel_or_a_deadline_ends_a_call_that_hangs() {
+    let temp = TempDir::new("served-hangs");
+    let repo = repositories(&temp, 1);
+    let url = format!("{}r.git", HOSTS[0]);
+    Git2Backend::new()
+        .add_remote(&repo, "origin", &url)
+        .unwrap();
+    let ended = Arc::new(AtomicBool::new(false));
+    let end = Arc::clone(&ended);
+    let fake = Fake::new(Shape::Conversation, |_, _| vec![Step::Open, Step::Hang]);
+    let backend = Git2Backend::new()
+        .ending_process_with(move || end.store(true, Ordering::SeqCst), || false)
+        .reaching_remotes_through(Arc::new(fake));
+    let soon = Duration::from_millis(100);
+    for (deadline, code) in [
+        (true, ErrorCode::RemoteTimedOut),
+        (false, ErrorCode::Cancelled),
+    ] {
+        let cancel = Cancel::new();
+        let started = Instant::now();
+        let call = CallContext::new(cancel.clone(), deadline.then(|| started + soon));
+        let error = std::thread::scope(|scope| {
+            if !deadline {
+                scope.spawn(|| {
+                    std::thread::sleep(soon);
+                    cancel.cancel();
+                });
+            }
+            backend.fetch(&call, &repo, "origin").unwrap_err()
+        });
+        assert_eq!(error.code, code, "{error}");
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+    assert!(!ended.load(Ordering::SeqCst));
+}

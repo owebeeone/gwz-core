@@ -14,7 +14,7 @@ rust_library(
     edition = "2024",
     deps = [
         "//gwz-core/crates/repo-contract:gwz_repo_contract",
-        "@gwz_core_crates//:git2",
+        "@gwz_git2//:git2",
         "@gwz_core_crates//:tempfile",
     ],
     # Dev-only harness (Cargo: consumed under [dev-dependencies] only; the boundary gate

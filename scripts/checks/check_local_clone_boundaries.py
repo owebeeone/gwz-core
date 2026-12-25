@@ -70,8 +70,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_INVENTORY = Path(__file__).with_name("local_clone_inventory.json")
 FIRST_PARTY_PREFIX = "gwz-"
-# Crates of the gwz-crates repository count as third-party edges here.
-NEIGHBOUR_CRATES = ("gwz-connect", "gwz-credentials", "gwz-git-url", "gwz-process")
+# Crates of the gwz-crates and git2-rs repositories count as third-party edges here.
+NEIGHBOUR_CRATES = (
+    "gwz-connect", "gwz-credentials", "gwz-git-url", "gwz-git2", "gwz-libgit2-sys", "gwz-process",
+)
 ROLES = ("contract", "pure", "implementation", "integration", "harness")
 CORE_LOCK = "Cargo.lock"
 
@@ -417,10 +419,10 @@ def present_packages(core: Path, inventory: dict) -> list[str]:
 
 
 # Declared third-party dependencies that build native code through a build
-# script (`git2` -> `libgit2-sys` compiles libgit2 with the target's C
+# script (`gwz-git2` -> `gwz-libgit2-sys` compiles libgit2 with the target's C
 # toolchain), which a `cargo clippy --target <foreign>` on a host that has only
 # that target's `rust-std` cannot do.
-NATIVE_BUILD_DEPENDENCIES = frozenset({"git2"})
+NATIVE_BUILD_DEPENDENCIES = frozenset({"gwz-git2"})
 
 
 def cross_checkable_packages(core: Path, inventory: dict) -> list[str]:
