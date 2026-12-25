@@ -97,13 +97,14 @@ where
     Ok(crate::CreateWorkspaceResponse { response })
 }
 
+/// Whether it made the repository.
 pub(crate) fn ensure_workspace_git_repo<B: GitBackend>(
     backend: &B,
     root: &Path,
-) -> ModelResult<()> {
+) -> ModelResult<bool> {
     if backend.is_repository(root)? {
-        Ok(())
+        Ok(false)
     } else {
-        backend.create_repo(root).map(|_| ())
+        backend.create_repo(root).map(|_| true)
     }
 }

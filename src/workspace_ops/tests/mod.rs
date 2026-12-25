@@ -30,6 +30,7 @@ mod g26;
 mod g27;
 mod g28;
 mod g29;
+mod init_rollback;
 
 cfg_if::cfg_if! {
     if #[cfg(unix)] {
