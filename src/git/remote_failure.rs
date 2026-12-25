@@ -2,33 +2,56 @@
 //!
 //! libgit2 gives a code, a class and a text. The code and class decide where
 //! they can. Where they say no more than "it failed" (code -1) the text does,
-//! and each text stands beside the line that writes it: libgit2 1.9.7 under
-//! `src/libgit2`, libssh2 as libssh2-sys 0.3.4 bundles it under `src`. A text
-//! not listed here has no kind, and the error stays `GitCommandFailed`; so does
-//! a failure on this side of the call, such as a full disk or a locked ref.
+//! and each text stands beside the line that writes it, in libgit2 1.9.7 under
+//! `src/libgit2`. A text not listed here has no kind, and the error stays
+//! `GitCommandFailed`; so does a failure on this side of the call, such as a full
+//! disk or a locked ref.
 
 use git2::{ErrorClass, ErrorCode as GitCode};
 use gwz_connect::{Failure, FailureKind};
+use gwz_git_url::Address;
 
 use crate::model::{ErrorCode, ModelError};
 
-use super::error_text;
-
 /// The error for a failed libgit2 call to a remote. Every such call uses it,
-/// through its `TransportAttempt`, which knows whether a credential was offered.
-pub(crate) fn remote_error(error: git2::Error, credential_offered: bool) -> ModelError {
+/// through its `TransportAttempt`.
+pub(crate) fn remote_error(error: git2::Error) -> ModelError {
     let code = match (error.code(), error.class()) {
         // An address that cannot be used (`util/net.c:178`, and gwz's own check).
         (GitCode::InvalidSpec, ErrorClass::Net) => ErrorCode::InvalidRequest,
-        _ => kind(&error, credential_offered).map_or(ErrorCode::GitCommandFailed, code),
+        _ => kind(&error).map_or(ErrorCode::GitCommandFailed, code),
     };
-    ModelError::new(code, error_text::message(&error, None))
+    ModelError::new(code, gwz_repo_inspect::safe_git_message(&error, None))
 }
 
 /// The error for a call that failed in a connector, or by the caller's cancel or
-/// deadline. The kind is known, and libgit2's text plays no part.
-pub(crate) fn carried_error(failure: &Failure) -> ModelError {
-    ModelError::new(code(failure.kind()), failure.to_string())
+/// deadline. The kind is known, and libgit2's text plays no part. `address` is what
+/// the connector was to open, if it could not.
+pub(crate) fn carried_error(failure: &Failure, address: Option<&Address>) -> ModelError {
+    let mut message = failure.to_string();
+    if failure.kind() == FailureKind::UnknownServer {
+        message.push_str(&introduction(address));
+    }
+    ModelError::new(code(failure.kind()), message)
+}
+
+/// How to accept the host key of a server that nobody has accepted yet. `ssh` checks it
+/// before it signs in, so the user in the address is not needed.
+fn introduction(address: Option<&Address>) -> String {
+    let once = "which shows the key and asks";
+    // The user may paste the line into a shell, and others wrote the address.
+    let plain = |host: &&str| {
+        let is_plain = |c: char| c.is_ascii_alphanumeric() || ".-:".contains(c);
+        host.chars().all(is_plain) && !host.starts_with('-')
+    };
+    match address.and_then(Address::host).filter(plain) {
+        Some(host) => {
+            let port = address.and_then(Address::port).filter(|port| *port != 22);
+            let port = port.map_or(String::new(), |port| format!("-p {port} "));
+            format!("; run `ssh -T {port}git@{host}` once, {once}")
+        }
+        None => format!("; connect to it once with ssh, {once}"),
+    }
 }
 
 /// The wire code of each kind of failure.
@@ -38,7 +61,9 @@ fn code(kind: FailureKind) -> ErrorCode {
         FailureKind::TimedOut => ErrorCode::RemoteTimedOut,
         FailureKind::ConnectionLost => ErrorCode::ConnectionLost,
         FailureKind::SignInRefused => ErrorCode::SignInRefused,
-        FailureKind::ServerIdentity => ErrorCode::ServerIdentityRefused,
+        FailureKind::ServerIdentity | FailureKind::UnknownServer => {
+            ErrorCode::ServerIdentityRefused
+        }
         FailureKind::ServerRefused => ErrorCode::RemoteRejected,
         FailureKind::Protocol => ErrorCode::RemoteProtocolError,
         FailureKind::Cancelled => ErrorCode::Cancelled,
@@ -46,70 +71,22 @@ fn code(kind: FailureKind) -> ErrorCode {
     }
 }
 
-/// The error to give libgit2 when it asks for a second SSH credential after
-/// the first went unanswered, and `None` when the server did answer.
-///
-/// `ssh_agent_auth` (`transports/ssh_libssh2.c:236`) takes any failure of a key,
-/// a timeout included, for "try the next key". When the late answer then
-/// arrives, libgit2 asks for another credential as if the server had refused
-/// this one. The timeout is left only in libgit2's last error,
-/// "error authenticating: <libssh2's text>" (`:284`). With several keys in the
-/// agent a later key overwrites it, and the timeout cannot be told.
-///
-/// Call it inside the credential callback, before any other libgit2 call.
-pub(crate) fn unanswered_sign_in() -> Option<git2::Error> {
-    unanswered(&git2::Error::last_error(-1))
-}
-
-fn unanswered(last: &git2::Error) -> Option<git2::Error> {
-    let reason = last.message().strip_prefix("error authenticating: ")?;
-    if ssh_reason(reason) != Some(FailureKind::TimedOut) {
-        return None;
-    }
-    Some(git2::Error::new(
-        GitCode::Timeout,
-        ErrorClass::Callback,
-        "the server did not answer the SSH sign-in in time; try again, or allow a longer SSH \
-         timeout",
-    ))
-}
-
-fn kind(error: &git2::Error, credential_offered: bool) -> Option<FailureKind> {
+fn kind(error: &git2::Error) -> Option<FailureKind> {
     let text = error.message().trim();
     match error.code() {
         GitCode::Certificate => Some(FailureKind::ServerIdentity),
         GitCode::Timeout => Some(FailureKind::TimedOut),
         // libgit2 compares the refs itself before it sends (`push.c:345`, `:356`).
         GitCode::NotFastForward => Some(FailureKind::ServerRefused),
-        GitCode::Auth => sign_in(error.class(), text, credential_offered),
+        // A proxy's sign-in is not the server's (`transports/http.c:166`, `:207`).
+        GitCode::Auth => (!text.contains("proxy")).then_some(FailureKind::SignInRefused),
         code => match error.class() {
             ErrorClass::Net => net(code, text),
             ErrorClass::Os => os(text),
             ErrorClass::Ssl => tls(code, text),
-            ErrorClass::Ssh => ssh(text),
             ErrorClass::Http => http(text),
             _ => None,
         },
-    }
-}
-
-fn sign_in(class: ErrorClass, text: &str, credential_offered: bool) -> Option<FailureKind> {
-    // A proxy's sign-in is not the server's (`transports/http.c:166`, `:207`).
-    if text.contains("proxy") {
-        return None;
-    }
-    // Any failure to list the methods is a refusal to libgit2
-    // (`transports/ssh_libssh2.c:1030`), a lost connection included. Once a key
-    // was offered, a lost connection is the server's answer to it: `sshd` hangs
-    // up on the last key it allows (`MaxAuthTries`).
-    let reason = match class {
-        ErrorClass::Ssh => text.strip_prefix("remote rejected authentication: "),
-        _ => None,
-    };
-    match reason.and_then(ssh_reason) {
-        Some(FailureKind::ConnectionLost) if credential_offered => Some(FailureKind::SignInRefused),
-        Some(kind) => Some(kind),
-        None => Some(FailureKind::SignInRefused),
     }
 }
 
@@ -218,58 +195,6 @@ fn tls(code: GitCode, text: &str) -> Option<FailureKind> {
     }
     text.ends_with(":wrong version number")
         .then_some(FailureKind::Protocol)
-}
-
-fn ssh(text: &str) -> Option<FailureKind> {
-    // "<libgit2's step>: <libssh2's text>" (transports/ssh_libssh2.c:57).
-    const STEPS: [&str; 7] = [
-        "failed to start SSH session: ", // transports/ssh_libssh2.c:578
-        "failed to authenticate SSH session: ", // transports/ssh_libssh2.c:378
-        "Failed to open SSH channel: ",  // transports/ssh_libssh2.c:888
-        "SSH could not execute request: ", // transports/ssh_libssh2.c:101
-        "SSH could not read data: ",     // transports/ssh_libssh2.c:127
-        "SSH could not read stderr: ",   // transports/ssh_libssh2.c:141
-        "SSH could not write data: ",    // transports/ssh_libssh2.c:173
-    ];
-    if let Some(reason) = STEPS.iter().find_map(|step| text.strip_prefix(step)) {
-        return ssh_reason(reason);
-    }
-    if text == "invalid or unknown remote ssh hostkey" {
-        return Some(FailureKind::ServerIdentity); // transports/ssh_libssh2.c:765
-    }
-    // What the server printed (transports/ssh_libssh2.c:138). Only the refusals
-    // of the large hosts are known.
-    let said = text.to_ascii_lowercase();
-    let refused = matches!(
-        said.as_str(),
-        "error: repository not found." | "repository not found."
-    ) || said.starts_with("error: permission to ") && said.contains(" denied to ");
-    refused.then_some(FailureKind::ServerRefused)
-}
-
-/// The kind of a libssh2 text.
-fn ssh_reason(reason: &str) -> Option<FailureKind> {
-    match reason {
-        // libssh2 session.c:582, :657
-        "API timeout expired" | "Timed out waiting on socket" => Some(FailureKind::TimedOut),
-        // libssh2 session.c:721, :732. These replace the cause below them: a
-        // server that hung up, one that is not SSH and one that shares no
-        // algorithm all read alike.
-        "Failed getting banner" | "Unable to exchange encryption keys" => {
-            Some(FailureKind::Protocol)
-        }
-        "Failed sending banner"                                // libssh2 session.c:709
-        | "Failed to get response to ssh-userauth request"     // libssh2 session.c:770
-        | "Unable to ask for ssh-userauth service"             // libssh2 session.c:757
-        | "Failed getting response"                            // libssh2 userauth.c:145, :194
-        | "Unexpected error"                                   // libssh2 channel.c:216
-        | "Failed waiting for channel success"                 // libssh2 channel.c:1493
-        | "Failure while draining incoming flow"               // libssh2 channel.c:2214
-        | "transport read" => Some(FailureKind::ConnectionLost), // libssh2 channel.c:1965
-        // libssh2 userauth.c:125, :1513, :1678, channel.c:197, :1473, :2272
-        _ if reason.starts_with("Unable to send ") => Some(FailureKind::ConnectionLost),
-        _ => None,
-    }
 }
 
 fn http(text: &str) -> Option<FailureKind> {

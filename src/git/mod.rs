@@ -1,4 +1,3 @@
-mod error_text;
 mod git_host;
 mod git_transfer_progress;
 mod gitbackend;

@@ -78,8 +78,9 @@ cap-std = "4"
 cfg-if = "1"
 # The project's fork of git2 0.21 (src/git/remote/subtransport.rs needs it), the same
 # for gwz-git and gwz-cli, so that one libgit2 is linked. `vendored-libgit2` makes that
-# the fork's own, also where the system has one that would fit.
-git2 = { package = "gwz-git2", path = "../git2-rs", version = "=0.21.0", features = ["https", "ssh", "unstable-sha256", "vendored-libgit2"] }
+# the fork's own, also where the system has one that would fit. libgit2's own SSH is left
+# out: a connector (`gwz-connect`) reaches those remotes, and nothing else may.
+git2 = { package = "gwz-git2", path = "../git2-rs", version = "=0.21.0", features = ["https", "unstable-sha256", "vendored-libgit2"] }
 # The binding under it, for the one call git2 cannot make: a conflict-checking
 # dry-run checkout (`GIT_CHECKOUT_DRY_RUN`, see
 # src/git/gitbackend/pull_update/collisions.rs).

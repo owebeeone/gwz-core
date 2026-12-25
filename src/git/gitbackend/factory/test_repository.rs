@@ -61,22 +61,19 @@ impl GitRepository for GitTestRepository {
     forward!(test_create_commit_from_parent(repo: &Path, parent: &str, message: &str, edits: &[TestCommitFileEdit]) -> ModelResult<String>);
 
     forward!(preservation_stashes(_path: &Path, _merge_id: &str,) -> ModelResult<Vec<GitPreservationStashEvidence>>);
-    fn with_transport(
-        &self,
-        start: &Path,
-        options: Option<&crate::TransportOptions>,
-    ) -> ModelResult<Option<Self>> {
+    fn with_transport(&self, start: &Path, meta: &crate::RequestMeta) -> ModelResult<Option<Self>> {
         match self {
             Self::Real(repo) => repo
-                .with_transport(start, options)
+                .with_transport(start, meta)
                 .map(|value| value.map(|repo| Self::Real(Box::new(repo)))),
             Self::Fake(repo) => repo
-                .with_transport(start, options)
+                .with_transport(start, meta)
                 .map(|value| value.map(|repo| Self::Fake(Box::new(repo)))),
         }
     }
     forward!(transport_observations() -> Option<super::transport_observations::TransportObservations>);
     forward!(validate_transport_remotes(_names: &[String]) -> ModelResult<()>);
+    forward!(ssh_identity_file(_start: &Path, _value: &str) -> ModelResult<PathBuf>);
     forward!(remote_identity(_path: &Path, _remote: &str) -> ModelResult<Option<String>>);
     forward!(set_remote_identity(_path: &Path, _remote: &str, _value: Option<&str>,) -> ModelResult<()>);
     forward!(validate_remote_identity(_path: &Path, _remote: &str, _push: bool,) -> ModelResult<()>);

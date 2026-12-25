@@ -24,7 +24,7 @@ where
     let _heard = hear(call);
     let start = invocation_start(start, &request.meta)?;
     let context = OperationRequest::Materialize(request.clone()).context(operation_id.into())?;
-    let scoped_backend = backend.with_transport(&start, request.meta.transport.as_ref())?;
+    let scoped_backend = backend.with_transport(&start, &request.meta)?;
     let backend = scoped_backend.as_ref().unwrap_or(backend);
     let services = crate::operation_context::OperationServices::for_merge(backend);
     let error_context = context.clone();

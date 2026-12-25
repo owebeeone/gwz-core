@@ -8,7 +8,7 @@ const ERROR: GitCode = GitCode::GenericError;
 fn check(expected: Option<FailureKind>, rows: &[(GitCode, Class, &str)]) {
     for (code, class, text) in rows {
         let error = git2::Error::new(*code, *class, text);
-        assert_eq!(kind(&error, false), expected, "{code:?} {class:?} {text}");
+        assert_eq!(kind(&error), expected, "{code:?} {class:?} {text}");
     }
 }
 
@@ -75,37 +75,12 @@ fn a_time_limit_is_a_timeout_whatever_the_code_says() {
                 Class::Os,
                 "failed to receive response: The operation timed out\r\n",
             ),
-            (
-                ERROR,
-                Class::Ssh,
-                "failed to start SSH session: Timed out waiting on socket",
-            ),
-            (
-                ERROR,
-                Class::Ssh,
-                "failed to start SSH session: API timeout expired",
-            ),
-            (
-                ERROR,
-                Class::Ssh,
-                "failed to authenticate SSH session: Timed out waiting on socket",
-            ),
-            (
-                GitCode::Auth,
-                Class::Ssh,
-                "remote rejected authentication: Timed out waiting on socket",
-            ),
-            (
-                GitCode::Auth,
-                Class::Ssh,
-                "remote rejected authentication: API timeout expired",
-            ),
         ],
     );
 }
 
 #[test]
-fn a_connection_that_ends_early_is_lost_during_sign_in_too() {
+fn a_connection_that_ends_early_is_lost() {
     check(
         Some(FailureKind::ConnectionLost),
         &[
@@ -166,86 +141,8 @@ fn a_connection_that_ends_early_is_lost_during_sign_in_too() {
                 Class::Os,
                 "failed to send request: The connection with the server was terminated abnormally\r\n",
             ),
-            (ERROR, Class::Ssh, "SSH could not read data: transport read"),
-            (
-                ERROR,
-                Class::Ssh,
-                "SSH could not read stderr: transport read",
-            ),
-            (
-                ERROR,
-                Class::Ssh,
-                "SSH could not write data: Unable to send channel data",
-            ),
-            (
-                ERROR,
-                Class::Ssh,
-                "SSH could not write data: Failure while draining incoming flow",
-            ),
-            (
-                ERROR,
-                Class::Ssh,
-                "Failed to open SSH channel: Unexpected error",
-            ),
-            (
-                ERROR,
-                Class::Ssh,
-                "SSH could not execute request: Failed waiting for channel success",
-            ),
-            (
-                ERROR,
-                Class::Ssh,
-                "Failed to open SSH channel: Unable to send channel-open request",
-            ),
-            (
-                ERROR,
-                Class::Ssh,
-                "failed to start SSH session: Failed sending banner",
-            ),
-            (
-                ERROR,
-                Class::Ssh,
-                "failed to start SSH session: Unable to ask for ssh-userauth service",
-            ),
-            (
-                ERROR,
-                Class::Ssh,
-                "failed to start SSH session: Failed to get response to ssh-userauth request",
-            ),
-            (
-                GitCode::Auth,
-                Class::Ssh,
-                "remote rejected authentication: Failed getting response",
-            ),
-            (
-                GitCode::Auth,
-                Class::Ssh,
-                "remote rejected authentication: Unable to send userauth-none request",
-            ),
         ],
     );
-}
-
-/// `sshd` says no to the last key it allows by hanging up. Before any key the
-/// same text is a lost connection, and a time limit is one in both cases.
-#[test]
-fn a_connection_that_ends_after_a_key_was_offered_is_a_refused_sign_in() {
-    let after = |class, text: &str| kind(&git2::Error::new(GitCode::Auth, class, text), true);
-    for (reason, expected) in [
-        ("Failed getting response", FailureKind::SignInRefused),
-        (
-            "Unable to send userauth-none request",
-            FailureKind::SignInRefused,
-        ),
-        ("Timed out waiting on socket", FailureKind::TimedOut),
-        ("API timeout expired", FailureKind::TimedOut),
-    ] {
-        let text = format!("remote rejected authentication: {reason}");
-        assert_eq!(after(Class::Ssh, &text), Some(expected), "{text}");
-    }
-    // Only sign-in: a connection lost later is lost, whatever was offered.
-    let error = git2::Error::new(ERROR, Class::Ssh, "SSH could not read data: transport read");
-    assert_eq!(kind(&error, true), Some(FailureKind::ConnectionLost));
 }
 
 #[test]
@@ -253,12 +150,6 @@ fn a_refused_or_missing_credential_is_a_refused_sign_in() {
     check(
         Some(FailureKind::SignInRefused),
         &[
-            (GitCode::Auth, Class::Ssh, "authentication failed"),
-            (
-                GitCode::Auth,
-                Class::Ssh,
-                "remote rejected authentication: ",
-            ),
             (
                 GitCode::Auth,
                 Class::Callback,
@@ -300,12 +191,6 @@ fn an_untrusted_host_key_or_certificate_is_the_servers_identity() {
                 Class::Http,
                 "SSL certificate has expired",
             ),
-            (
-                GitCode::Certificate,
-                Class::Ssh,
-                "invalid or unknown remote ssh hostkey",
-            ),
-            (ERROR, Class::Ssh, "invalid or unknown remote ssh hostkey"),
         ],
     );
 }
@@ -320,13 +205,6 @@ fn a_no_from_the_server_is_a_refusal() {
             (ERROR, Class::Http, "unexpected http status code: 404"),
             (ERROR, Class::Http, "request failed with status code: 403"),
             (ERROR, Class::Http, "request failed with status code: 404"),
-            (GitCode::Eof, Class::Ssh, "ERROR: Repository not found.\n"),
-            (ERROR, Class::Ssh, "Repository not found."),
-            (
-                GitCode::Eof,
-                Class::Ssh,
-                "ERROR: Permission to owner/repo.git denied to user.",
-            ),
             (
                 ERROR,
                 Class::Net,
@@ -396,16 +274,6 @@ fn an_answer_that_is_not_the_protocol_is_a_protocol_failure() {
                 Class::Os,
                 "failed to receive response: The server returned an invalid or unrecognized response\r\n",
             ),
-            (
-                ERROR,
-                Class::Ssh,
-                "failed to start SSH session: Failed getting banner",
-            ),
-            (
-                ERROR,
-                Class::Ssh,
-                "failed to start SSH session: Unable to exchange encryption keys",
-            ),
         ],
     );
 }
@@ -438,21 +306,6 @@ fn anything_else_stays_unknown() {
             GitCode::Auth,
             Class::Http,
             "proxy requires authentication that we do not support",
-        ),
-        (
-            GitCode::Eof,
-            Class::Ssh,
-            "fatal: '/r' does not appear to be a git repository",
-        ),
-        (
-            ERROR,
-            Class::Ssh,
-            "failed to authenticate SSH session: Unable to open private key file",
-        ),
-        (
-            ERROR,
-            Class::Ssh,
-            "error loading known_hosts: Failed to open file",
         ),
         (ERROR, Class::Ssl, "SecureTransport error: bad MAC"),
         (ERROR, Class::Ssl, "SSL error: unknown error"),
@@ -488,7 +341,7 @@ fn anything_else_stays_unknown() {
     ];
     check(None, &rows);
     for (code, class, text) in rows {
-        let error = remote_error(git2::Error::new(code, class, text), false);
+        let error = remote_error(git2::Error::new(code, class, text));
         assert_eq!(error.code, ErrorCode::GitCommandFailed, "{text}");
         assert_eq!(error.message, text);
     }
@@ -506,6 +359,11 @@ fn every_kind_has_its_own_code_and_keeps_the_text() {
             ErrorCode::ServerIdentityRefused,
             77,
         ),
+        (
+            FailureKind::UnknownServer,
+            ErrorCode::ServerIdentityRefused,
+            77,
+        ),
         (FailureKind::ServerRefused, ErrorCode::RemoteRejected, 22),
         (FailureKind::Protocol, ErrorCode::RemoteProtocolError, 78),
         (FailureKind::Cancelled, ErrorCode::Cancelled, 79),
@@ -515,26 +373,38 @@ fn every_kind_has_its_own_code_and_keeps_the_text() {
         assert_eq!(code(kind), expected);
         assert_eq!(crate::GwzErrorCode::from(expected).wire(), wire);
     }
-    let error = remote_error(
-        git2::Error::new(ERROR, Class::Http, "unexpected EOF"),
-        false,
-    );
+    let error = remote_error(git2::Error::new(ERROR, Class::Http, "unexpected EOF"));
     assert_eq!(error.code, ErrorCode::ConnectionLost);
     assert_eq!(error.message, "unexpected EOF");
 }
 
+/// Only for a server that nobody has accepted, not for one whose key has changed.
 #[test]
-fn an_unanswered_sign_in_is_told_from_a_refused_one() {
-    let after = |text: &str| unanswered(&git2::Error::new(ERROR, Class::Ssh, text));
-    for reason in ["Timed out waiting on socket", "API timeout expired"] {
-        let error = after(&format!("error authenticating: {reason}")).unwrap();
-        assert_eq!(error.code(), GitCode::Timeout);
-        assert_eq!(remote_error(error, true).code, ErrorCode::RemoteTimedOut);
-    }
-    for refused in [
-        "error authenticating: Username/PublicKey combination invalid",
-        "Timed out waiting on socket",
+fn a_server_whose_key_is_not_known_is_to_be_visited_once() {
+    let said = |kind, url: &str| {
+        let address = gwz_git_url::parse(url, gwz_git_url::Platform::Unix);
+        carried_error(&Failure::new(kind, "no"), Some(&address)).message
+    };
+    let unknown = FailureKind::UnknownServer;
+    for (url, expected) in [
+        ("me@h.test:r", "no; run `ssh -T git@h.test` once, "),
+        ("ssh://h.test:22/r", "no; run `ssh -T git@h.test` once, "),
+        (
+            "ssh://h.test:2222/r",
+            "no; run `ssh -T -p 2222 git@h.test` once, ",
+        ),
+        ("ssh://[::1]/r", "no; run `ssh -T git@::1` once, "),
+        ("ssh://$(x)/r", "no; connect to it once with ssh, "),
+        ("ssh://a;b/r", "no; connect to it once with ssh, "),
     ] {
-        assert!(after(refused).is_none(), "{refused}");
+        let message = said(unknown, url);
+        assert!(message.starts_with(expected), "{url}: {message}");
+        assert_eq!(message.matches("ssh").count(), 1, "{message}");
     }
+    assert_eq!(said(FailureKind::ServerIdentity, "h.test:r"), "no");
+    assert!(
+        carried_error(&Failure::new(unknown, "no"), None)
+            .message
+            .contains("once with ssh")
+    );
 }

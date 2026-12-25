@@ -47,12 +47,13 @@ pub(crate) fn has_options(options: Option<&crate::TransportOptions>) -> bool {
 impl Selection {
     pub(crate) fn from_options(
         start: &Path,
+        home: Option<&Path>,
         options: &crate::TransportOptions,
     ) -> ModelResult<Self> {
         let default = options
             .default_identity
             .as_deref()
-            .map(|path| resolve_path(start, path))
+            .map(|path| resolve_path(start, home, path))
             .transpose()?;
         let mut remotes = BTreeMap::new();
         for entry in &options.remote_identities {
@@ -64,7 +65,7 @@ impl Selection {
             if remotes
                 .insert(
                     entry.remote.clone(),
-                    resolve_path(start, &entry.private_key_path)?,
+                    resolve_path(start, home, &entry.private_key_path)?,
                 )
                 .is_some()
             {
@@ -118,13 +119,13 @@ impl Selection {
     }
 }
 
-pub(crate) fn resolve_path(start: &Path, path: &str) -> ModelResult<PathBuf> {
+/// `~/` stands for the home folder that the program has given.
+pub(crate) fn resolve_path(start: &Path, home: Option<&Path>, path: &str) -> ModelResult<PathBuf> {
     if path.trim().is_empty() || path.contains('\0') {
         return Err(invalid("SSH identity requires a nonempty file path"));
     }
     let path = if path == "~" || path.starts_with("~/") {
-        std::env::home_dir()
-            .ok_or_else(|| invalid("cannot resolve home directory for SSH identity"))?
+        home.ok_or_else(|| invalid("cannot resolve home directory for SSH identity"))?
             .join(path.strip_prefix("~/").unwrap_or(""))
     } else if path.starts_with('~') {
         return Err(invalid("SSH identity supports ~/ paths, not ~user paths"));
@@ -215,7 +216,10 @@ fn resolve_remote(
                 .open_level(git2::ConfigLevel::Local)
                 .map_err(crate::git::git_error)?;
             match local.get_string(&format!("remote.{remote}.gwzSshIdentity")) {
-                Ok(value) => Some(resolve_path(repo.workdir().unwrap_or(repo.path()), &value)?),
+                Ok(value) => {
+                    let start = repo.workdir().unwrap_or(repo.path());
+                    Some(resolve_path(start, backend.home.as_deref(), &value)?)
+                }
                 Err(error) if error.code() == git2::ErrorCode::NotFound => None,
                 Err(error) => return Err(crate::git::git_error(error)),
             }
@@ -295,7 +299,9 @@ mod tests {
             .set_str("remote.origin.gwzSshIdentity", a.to_str().unwrap())
             .unwrap();
         let base = Git2Backend::without_credential_helpers();
-        let scoped_a = base.with_transport(temp.path(), None).unwrap();
+        let scoped_a = base
+            .with_transport(temp.path(), &Default::default())
+            .unwrap();
         let backend_a = scoped_a.as_ref().unwrap_or(&base);
         let url = "ssh://git@example.invalid/repo";
         assert_eq!(
@@ -316,7 +322,9 @@ mod tests {
                 .path,
             a
         );
-        let scoped_b = base.with_transport(temp.path(), None).unwrap();
+        let scoped_b = base
+            .with_transport(temp.path(), &Default::default())
+            .unwrap();
         assert_eq!(
             for_remote(
                 scoped_b.as_ref().unwrap_or(&base),
@@ -348,11 +356,13 @@ mod tests {
         let backend = Git2Backend::without_credential_helpers()
             .with_transport(
                 temp.path(),
-                Some(&crate::TransportOptions {
-                    url_scheme: None,
-                    default_identity: Some("key".into()),
-                    remote_identities: vec![],
-                }),
+                &crate::RequestMeta {
+                    transport: Some(crate::TransportOptions {
+                        default_identity: Some("key".into()),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                },
             )
             .unwrap()
             .unwrap();
@@ -378,45 +388,15 @@ mod tests {
     }
 
     #[test]
-    fn explicit_credentials_never_fall_back_after_rejection_or_other_challenge() {
-        let identity = SelectedIdentity {
-            path: PathBuf::from("unused-key"),
-            source: Source::InvocationDefault,
-        };
-        let mut attempts = 0;
-        super::super::explicit_credential(
-            &identity,
-            Some("operator"),
-            git2::CredentialType::USERNAME,
-            &mut attempts,
-        )
-        .unwrap();
-        assert_eq!(attempts, 0);
-        super::super::explicit_credential(
-            &identity,
-            Some("operator"),
-            git2::CredentialType::SSH_KEY,
-            &mut attempts,
-        )
-        .unwrap();
-        assert_eq!(attempts, 1);
-        assert!(
-            super::super::explicit_credential(
-                &identity,
-                Some("operator"),
-                git2::CredentialType::SSH_KEY,
-                &mut attempts
-            )
-            .is_err()
-        );
-        for challenge in [
-            git2::CredentialType::DEFAULT,
-            git2::CredentialType::USER_PASS_PLAINTEXT,
-        ] {
-            assert!(
-                super::super::explicit_credential(&identity, Some("operator"), challenge, &mut 0)
-                    .is_err()
-            );
+    fn a_tilde_is_the_home_folder_that_the_program_gives() {
+        let (start, home) = (Path::new("/start"), Some(Path::new("/home/me")));
+        let absolute = |path| std::path::absolute(path).unwrap();
+        let resolved = |home, path| resolve_path(start, home, path);
+        let expected = absolute("/home/me/.ssh/id");
+        assert_eq!(resolved(home, "~/.ssh/id").unwrap(), expected);
+        assert_eq!(resolved(None, "id").unwrap(), absolute("/start/id"));
+        for (home, path) in [(None, "~/.ssh/id"), (home, "~you/id")] {
+            assert!(resolved(home, path).is_err(), "{path}");
         }
     }
 
@@ -431,7 +411,7 @@ mod tests {
                 private_key_path: "specific=key".into(),
             }],
         };
-        let selection = Selection::from_options(temp.path(), &options).unwrap();
+        let selection = Selection::from_options(temp.path(), None, &options).unwrap();
         let local = temp.path().join("configured");
         assert_eq!(
             selection
@@ -469,12 +449,12 @@ mod tests {
             default_identity: None,
             remote_identities: vec![entry.clone(), entry.clone()],
         };
-        assert!(Selection::from_options(temp.path(), &options).is_err());
+        assert!(Selection::from_options(temp.path(), None, &options).is_err());
         options.remote_identities = vec![entry];
         options.default_identity = Some("".into());
-        assert!(Selection::from_options(temp.path(), &options).is_err());
+        assert!(Selection::from_options(temp.path(), None, &options).is_err());
         options.default_identity = None;
-        let selection = Selection::from_options(temp.path(), &options).unwrap();
+        let selection = Selection::from_options(temp.path(), None, &options).unwrap();
         assert!(
             selection
                 .validate_remote_names(&["upstream".into()])

@@ -1,13 +1,18 @@
 //! Remotes that a connector serves: every call goes through it, none by libgit2's
 //! own transports, and why a call failed is not taken from a text.
 
+use std::num::NonZeroUsize;
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use gwz_connect::{CallContext, Cancel, FailureKind, Service, Shape};
+use gwz_connect::{
+    CallContext, Cancel, Choice, Connector, Exchange, Failure, FailureKind, IdentityKind, Report,
+    Service, Shape,
+};
 use gwz_connect_testkit::{Fake, Step};
+use gwz_git_url::Address;
 
 use super::served::Served;
 use super::*;
@@ -289,6 +294,88 @@ fn the_configured_key_goes_to_the_connector_and_its_use_is_reported() {
         crate::TransportCredentialMethod::File
     );
     assert_eq!(row.authenticated, Some(true));
+    // A call without a sign-in by hand still counts against the usual limit.
+    let limits = served.limits.lock().unwrap();
+    assert_eq!(*limits, [NonZeroUsize::new(8)]);
+}
+
+#[test]
+fn an_address_over_ssh_that_no_connector_serves_is_refused() {
+    // libgit2 cannot reach it, whoever asks.
+    assert!(!git2::Version::get().ssh());
+    let temp = TempDir::new("ssh-not-served");
+    let repo = repositories(&temp, 1);
+    for url in [
+        "ssh://git@127.0.0.1:1/r",
+        "git@127.0.0.1:r",
+        "git+ssh://127.0.0.1/r",
+    ] {
+        let backend = Git2Backend::new();
+        run_git(&repo, &["config", "remote.origin.url", url]);
+        let codes = calls(&backend, &call(), &repo, url);
+        assert_eq!(codes, vec![ErrorCode::InvalidRequest; 7], "{url}");
+        let error = backend.fetch(&call(), &repo, "origin").unwrap_err();
+        assert!(error.message.contains("set HOME"), "{}", error.message);
+        let rows = backend.observations.snapshot();
+        assert!(rows.iter().all(|row| row.connection.is_none()));
+    }
+}
+
+/// Reports, for each open, the next of these.
+struct Reporting(Mutex<Vec<Report>>);
+
+impl Connector for Reporting {
+    fn shape(&self, _: &Address) -> Option<Shape> {
+        Some(Shape::Conversation)
+    }
+    fn open(
+        &self,
+        _: &CallContext,
+        _: &Address,
+        _: Service,
+        _: &Choice,
+    ) -> Result<Box<dyn Exchange>, Failure> {
+        let report = self.0.lock().unwrap().remove(0);
+        let failure = Failure::new(FailureKind::SignInRefused, "no");
+        Err(failure.with_report(report))
+    }
+}
+
+#[test]
+fn a_call_reports_its_connection_and_what_was_refused() {
+    let temp = TempDir::new("served-report");
+    let repo = repositories(&temp, 1);
+    let ms = Duration::from_millis;
+    let report = Report {
+        reused: false,
+        attempts: 2,
+        identity: Some(IdentityKind::Agent),
+        waiting: ms(1),
+        connecting: ms(2),
+        signing_in: ms(3),
+        transferring: ms(4),
+    };
+    let reporting = Reporting(Mutex::new(vec![report]));
+    let backend = Git2Backend::new().reaching_remotes_through(Arc::new(reporting));
+    let url = format!("{}r.git", HOSTS[0]);
+    backend.add_remote(&repo, "origin", &url).unwrap();
+    backend.fetch(&call(), &repo, "origin").unwrap_err();
+    let row = backend.observations.snapshot().remove(0);
+    let method = crate::TransportCredentialMethod::Agent;
+    assert_eq!(
+        (row.credential_method, row.credential_offered),
+        (method, true)
+    );
+    assert_eq!(row.authenticated, Some(false));
+    let expected = crate::TransportConnection {
+        reused: false,
+        attempts: 2,
+        waiting_ms: 1,
+        connecting_ms: 2,
+        signing_in_ms: 3,
+        transferring_ms: 4,
+    };
+    assert_eq!(row.connection, Some(expected));
 }
 
 /// Each call that contacts a remote, on a repository whose `origin` is at `url`.
@@ -332,6 +419,7 @@ fn a_failure_of_the_connector_keeps_its_kind() {
             FailureKind::ServerIdentity,
             ErrorCode::ServerIdentityRefused,
         ),
+        (FailureKind::UnknownServer, ErrorCode::ServerIdentityRefused),
         (FailureKind::ServerRefused, ErrorCode::RemoteRejected),
         (FailureKind::Protocol, ErrorCode::RemoteProtocolError),
         (FailureKind::Busy, ErrorCode::RemoteBusy),
@@ -346,10 +434,9 @@ fn a_failure_of_the_connector_keeps_its_kind() {
                 let backend = Git2Backend::new().reaching_remotes_through(Arc::new(fake));
                 let codes = calls(&backend, &call(), &repo, &url);
                 assert_eq!(codes, vec![code; 7], "{shape:?} {list:?}");
-                // Only a refusal says that a sign-in failed.
-                let refused = backend.observations.snapshot();
-                let refused = refused.iter().all(|row| row.authenticated == Some(false));
-                assert_eq!(refused, kind == FailureKind::SignInRefused);
+                // The connector does not say that it offered anything.
+                let rows = backend.observations.snapshot();
+                assert!(rows.iter().all(|row| row.authenticated.is_none()));
             }
         }
     }

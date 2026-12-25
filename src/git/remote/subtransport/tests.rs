@@ -54,6 +54,7 @@ fn an_exchange_is_finished_only_when_libgit2_came_to_its_end() {
             exchange: Box::new(Noted(Arc::clone(&notes))),
             last: Last::Listed,
             held: false,
+            told: Duration::ZERO,
         };
         let call = CallContext::new(Cancel::new(), None);
         for act in acts.chars() {

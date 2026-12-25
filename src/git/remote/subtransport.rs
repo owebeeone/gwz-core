@@ -12,10 +12,11 @@
 use std::io::{self, Read, Write};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use git2::transport::{Service as Action, SmartSubtransport, SmartSubtransportStream};
 use gwz_connect::{CallContext, Choice, Connector, Exchange, Failure, FailureKind, Service, Shape};
-use gwz_git_url::{Platform, parse};
+use gwz_git_url::{Address, Platform, parse};
 
 use crate::git::gitbackend::transport_observations::TransportAttempt;
 
@@ -48,6 +49,8 @@ pub(crate) struct Line {
     last: Last,
     /// A flush that libgit2 wrote and that nothing has followed.
     held: bool,
+    /// How much of the time spent transferring has been told.
+    told: Duration,
 }
 
 impl Line {
@@ -78,7 +81,7 @@ impl Line {
     }
 
     /// Finishes the exchange, or drops it if libgit2 gave up in the middle.
-    fn end(mut self, call: &CallContext, shape: Shape) -> Result<(), Failure> {
+    fn end(&mut self, call: &CallContext, shape: Shape) -> Result<(), Failure> {
         let complete = match shape {
             // libgit2 says goodbye, but not if it did not understand the list.
             Shape::Conversation => self.held && self.last != Last::Asked,
@@ -113,13 +116,18 @@ impl Subtransport {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take();
-        if let Some(line) = line {
-            let _ = contained(|| line.end(&self.call, self.shape));
+        if let Some(mut line) = line {
+            let _ = contained(|| {
+                let ended = line.end(&self.call, self.shape);
+                let spent = line.exchange.report().transferring;
+                self.attempt.transferred(spent.saturating_sub(line.told));
+                ended
+            });
         }
     }
 
-    fn broken(&self, failure: Failure) -> &'static str {
-        self.attempt.broken(failure);
+    fn broken(&self, failure: Failure, address: Option<Address>) -> &'static str {
+        self.attempt.broken(failure, address);
         "the connection to the remote failed"
     }
 
@@ -138,7 +146,7 @@ impl Subtransport {
             *kept = Some(line);
             result
         })
-        .map_err(|failure| io::Error::other(self.broken(failure)))
+        .map_err(|failure| io::Error::other(self.broken(failure, None)))
     }
 }
 
@@ -157,17 +165,20 @@ impl SmartSubtransport for Subtransport {
             Action::ReceivePack => Service::ReceivePack,
         };
         let address = parse(url, Platform::native());
-        let exchange = contained(|| {
+        let opened = contained(|| {
             let connector = &self.connector;
             let exchange = connector.open(&self.call, &address, service, &self.choice)?;
-            self.attempt.reached(&exchange.report());
-            Ok(exchange)
-        })
-        .map_err(|failure| git2::Error::from_str(self.broken(failure)))?;
+            let report = exchange.report();
+            self.attempt.reached(&report);
+            Ok((exchange, report.transferring))
+        });
+        let (exchange, told) =
+            opened.map_err(|failure| git2::Error::from_str(self.broken(failure, Some(address))))?;
         *self.line.lock().unwrap_or_else(PoisonError::into_inner) = Some(Line {
             exchange,
             last: Last::Listed,
             held: false,
+            told,
         });
         Ok(Box::new(self.clone()))
     }

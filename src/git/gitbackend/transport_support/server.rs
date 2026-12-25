@@ -122,8 +122,7 @@ fn is_certain(host: &str) -> bool {
 }
 
 /// Whether `host` is an IP number like 010.0.0.1 or 127.1. macOS begins the first one
-/// with ten, others with eight. An SSH address may have one: a helper is asked about it
-/// as it is written.
+/// with ten, others with eight.
 fn is_odd_number(host: &str) -> bool {
     url::Host::parse(host)
         .is_ok_and(|read| matches!(read, url::Host::Ipv4(_)) && read.to_string() != host)
@@ -289,6 +288,12 @@ impl Server {
             }
         }
         self.serve(&address);
+        if address.over_ssh() && self.served.get().is_none() {
+            return Err(self.refuse(
+                "the address needs SSH, which is not available here: GWZ does not know your home \
+                 folder, where it looks for known_hosts; set HOME",
+            ));
+        }
         *self.address.borrow_mut() = Some(address);
         Ok(())
     }
@@ -310,17 +315,6 @@ impl Server {
             true => format!("[{name}]"),
             false => name.to_owned(),
         };
-        // No server sends a call over SSH elsewhere.
-        if address.over_ssh() {
-            // libgit2 ends the user in `user@host:path` at the first of these signs.
-            let user = address.user().unwrap_or_default();
-            if address.kind() == &Kind::Scp && (address.has_password() || user.contains('@')) {
-                return None;
-            }
-            let port = address.port().map(|port| format!(":{port}"));
-            let path = address.written_path().trim_start_matches('/');
-            return Some(format!("ssh://{host}{}/{path}", port.unwrap_or_default()));
-        }
         let (scheme, rest) = told.split_once("://")?;
         // The port and the path, if the host stands at `start`.
         let after_host = |start: usize| {

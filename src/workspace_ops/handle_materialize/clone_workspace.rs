@@ -40,7 +40,7 @@ where
     let root_resolution = resolve_root_url(&request.url, scheme)?;
     request.url = root_resolution.effective_url.clone();
     let context = OperationRequest::CloneWorkspace(request.clone()).context(operation_id.into())?;
-    let scoped_backend = backend.with_transport(&start, request.meta.transport.as_ref())?;
+    let scoped_backend = backend.with_transport(&start, &request.meta)?;
     let backend = scoped_backend.as_ref().unwrap_or(backend);
     let error_context = context.clone();
     let result: ModelResult<crate::CloneWorkspaceResponse> = (|| {
@@ -146,10 +146,7 @@ where
         .clone_repo_with_progress(call, &request.url, &target_path, &|progress| {
             emitter.member_progress("workspace_root", &target_display, progress)
         })
-        .map_err(|error| ModelError {
-            message: append_url_scheme_hint(error.message, &request.url, scheme.scheme),
-            ..error
-        })?;
+        .map_err(|error| append_url_scheme_hint(error, &request.url, scheme.scheme))?;
     emitter.member_finished("workspace_root", &target_display);
 
     // Verify the cloned repository really is a GWZ workspace before mutating it.

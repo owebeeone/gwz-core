@@ -93,17 +93,14 @@ pub trait GitRepository {
         unsupported_backend("preservation_stashes")
     }
 
-    /// Bind invocation credentials to a new backend value. The default refuses
-    /// explicit authority rather than silently ignoring it. No global state.
-    fn with_transport(
-        &self,
-        _start: &Path,
-        options: Option<&crate::TransportOptions>,
-    ) -> ModelResult<Option<Self>>
+    /// Bind the invocation's credentials and its limit of connections to a new backend
+    /// value. The default refuses explicit authority rather than silently ignoring it.
+    /// No global state.
+    fn with_transport(&self, _start: &Path, meta: &crate::RequestMeta) -> ModelResult<Option<Self>>
     where
         Self: Sized,
     {
-        if super::transport_support::identity::has_options(options) {
+        if super::transport_support::identity::has_options(meta.transport.as_ref()) {
             return Err(ModelError::new(
                 ErrorCode::UnsupportedOperation,
                 "this Git backend does not support explicit SSH identity selection",
@@ -120,6 +117,10 @@ pub trait GitRepository {
 
     fn validate_transport_remotes(&self, _names: &[String]) -> ModelResult<()> {
         Ok(())
+    }
+    /// The key file that `value` names, which must be there.
+    fn ssh_identity_file(&self, _start: &Path, _value: &str) -> ModelResult<PathBuf> {
+        unsupported_backend("ssh_identity_file")
     }
     fn remote_identity(&self, _path: &Path, _remote: &str) -> ModelResult<Option<String>> {
         unsupported_backend("remote_identity")

@@ -11,7 +11,8 @@ Cargo lock resolved it to and with the features the manifests request:
 - hub `crates`: `gwz-cli`, against `//:Cargo.lock`;
 - hub `gwz_core_crates`: `gwz-core`, `gwz-core/crates/*`,
   `gwz-crates/crates/*` and the fork of git2 in `git2-rs`, against
-  `//gwz-core:Cargo.lock`. Their features are
+  `//gwz-core:Cargo.lock`, and what that lock does not hold, because only the
+  programs use it (`gwz-ssh`), against `//:Cargo.lock`. Their features are
   added up, as Cargo does. It is compared if it is a `from_specs` hub.
 
 Cargo and Bazel agree only while those pins are kept in step; a comment in
@@ -30,9 +31,9 @@ What the gate compares for each hub:
   `default-features`. `[dev-dependencies]` and `[build-dependencies]` are not
   hub members: the BUILD files declare no `rust_test`, so the hub mirrors
   exactly what the `rust_library` targets consume. The fork's build script is
-  built too, so its `[build-dependencies]` are members. Bazel builds what gwz-core
-  uses: a crate of `gwz-crates` that gwz-core's lock does not hold is passed over
-  with a note, and so is an optional dependency that the lock does not resolve.
+  built too, so its `[build-dependencies]` are members. Bazel builds what the
+  programs use: a crate of `gwz-crates` that neither lock holds is passed over
+  with a note, and so is an optional dependency that neither lock resolves.
 - the Cargo lock: the version each direct dependency resolved to, read off the
   crate's own dependency edges (`name` or `name version` when the lock holds
   two versions of it).
@@ -434,9 +435,13 @@ def run_core(root: Path, module_bazel: Path) -> tuple[list[str], list[str]]:
         return [], [f"hub `{CORE_HUB}` is not pinned by hand"]
     path = root / CORE_DIR / CARGO_LOCK
     lock = parse_cargo_lock(_read(path, "gwz-core/Cargo.lock"), path)
+    # What only the programs use. Where both locks hold a crate, gwz-core's counts.
+    wider_path = root / CARGO_LOCK
+    wider = parse_cargo_lock(_read(wider_path, "Cargo.lock"), wider_path)
     findings: list[str] = []
     every: list[DirectDependency] = []
     versions: dict[str, str] = {}
+    programs: dict[str, str] = {}
     labels: set[str] = set()
     passed_over: list[str] = []
     manifests = [m for part in CORE_CRATES for m in sorted(root.glob(f"{part}/{CLI_MANIFEST}"))]
@@ -447,16 +452,21 @@ def run_core(root: Path, module_bazel: Path) -> tuple[list[str], list[str]]:
         if where in FORK_CRATES:
             kinds, build = ("dependencies", "build-dependencies"), FORK_CRATES[where]
         package, own = parse_manifest(_read(manifest, "a manifest"), manifest, kinds)
-        held = any(entry.get("name") == package for entry in lock["package"])
-        if not held and where.startswith("gwz-crates/"):
-            passed_over.append(f"{package}: gwz-core does not use it yet, so Bazel does not build it")
+        held, held_wider = (
+            any(entry.get("name") == package for entry in one["package"]) for one in (lock, wider)
+        )
+        ours = where.startswith("gwz-crates/")
+        if ours and not held and not held_wider:
+            passed_over.append(f"{package}: no program uses it yet, so Bazel does not build it")
             continue
-        if held:
-            resolved = resolved_versions(lock, package, path)
-            off = [d.package for d in own if d.optional and d.package not in resolved]
+        if held or ours:
+            resolved = resolved_versions(lock, package, path) if held else {}
+            more = resolved_versions(wider, package, wider_path) if held_wider and ours else {}
+            programs |= more
+            off = [d.package for d in own if d.optional and d.package not in resolved | more]
             own = [dependency for dependency in own if dependency.package not in off]
             if off:
-                passed_over.append(f"{package}: gwz-core does not turn on its {', '.join(off)}")
+                passed_over.append(f"{package}: no program turns on its {', '.join(off)}")
             for dependency in own:
                 version = resolved.get(dependency.package)
                 if version and versions.setdefault(dependency.package, version) != version:
@@ -473,7 +483,7 @@ def run_core(root: Path, module_bazel: Path) -> tuple[list[str], list[str]]:
             fault = "is not a dependency of" if name in used else "is missing, and is one of"
             findings.append(f"{build}: `@{CORE_HUB}//:{name}` {fault} {where}/Cargo.toml")
     more, notes = compare(
-        specs, hubs, CORE_HUB, merged(every), versions, labels, whose="gwz-core and gwz-crates"
+        specs, hubs, CORE_HUB, merged(every), programs | versions, labels, whose="gwz-core and gwz-crates"
     )
     return findings + more, notes + passed_over
 

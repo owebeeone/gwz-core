@@ -35,7 +35,10 @@ fn a_cancelled_operation_commits_and_tags_nothing_and_says_it_was_cancelled() {
 
     let cancel = Cancel::new();
     let backend = Git2Backend::for_operation(cancel.clone(), Default::default());
-    let copy = backend.with_transport(temp.path(), None).unwrap().unwrap();
+    let copy = backend
+        .with_transport(temp.path(), &Default::default())
+        .unwrap()
+        .unwrap();
     cancel.cancel();
     for backend in [backend, copy] {
         for error in [

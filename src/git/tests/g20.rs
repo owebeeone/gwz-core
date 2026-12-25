@@ -103,7 +103,7 @@ fn a_helper_that_hangs_runs_into_a_limit_of_its_own() {
     let url = "https://example.invalid/r.git";
     let error = helper_credential(&call(), url, None, limit).err().unwrap();
     assert!(started.elapsed() < Duration::from_secs(30));
-    let error = remote_failure::remote_error(error, false);
+    let error = remote_failure::remote_error(error);
     assert_eq!(error.code, ErrorCode::RemoteTimedOut, "{}", error.message);
     assert!(
         error.message.contains("did not answer in time"),

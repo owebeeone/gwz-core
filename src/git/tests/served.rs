@@ -1,6 +1,7 @@
 //! A connector to the repositories in a folder, for tests: plain Git answers.
 
 use std::io::{Read as _, Write as _};
+use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -19,6 +20,8 @@ pub(crate) struct Served {
     pub(crate) opened: Mutex<Vec<Service>>,
     /// The key files that the choices named.
     pub(crate) chosen: Mutex<Vec<Option<PathBuf>>>,
+    /// How many connections to a host they allowed.
+    pub(crate) limits: Mutex<Vec<Option<NonZeroUsize>>>,
     /// Exchanges finished with nothing unread and no complaint from Git.
     pub(crate) finished: Arc<AtomicUsize>,
     /// The exchanges that were neither finished nor dropped.
@@ -37,6 +40,7 @@ impl Served {
             folder: folder.into(),
             opened: Mutex::default(),
             chosen: Mutex::default(),
+            limits: Mutex::default(),
             finished: Arc::default(),
             live: Arc::default(),
             fault,
@@ -68,6 +72,7 @@ impl Connector for Served {
         assert_ne!(self.fault, "open", "as the test wants");
         self.opened.lock().unwrap().push(service);
         self.chosen.lock().unwrap().push(choice.identity.clone());
+        self.limits.lock().unwrap().push(choice.per_host);
         let requests = self.shape(address) == Some(Shape::Requests);
         let (program, list) = match service {
             Service::UploadPackList => ("upload-pack", true),

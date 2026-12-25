@@ -1089,6 +1089,19 @@ SCHEMA = schema(
     TransportCredentialMethod=Enum(unknown=0, file=1, agent=2, helper=3),
     TransportSelectionSource=Enum(ambient=0, invocation_remote=1, invocation_default=2, local_configuration=3),
     TransportOperation=Enum(clone=0, fetch=1, push=2, read_advertisement=3),
+    # How the connection of one call to a remote came about, and where its time went.
+    # Added 2026-12-26 (gwz 1.1).
+    TransportConnection=Msg(
+        # Whether it had served an earlier call.
+        reused=F(1, BOOL),
+        # How many connections were tried for the call, the used one included.
+        attempts=F(2, INT),
+        # Waiting for a place under the limit of connections to the host.
+        waiting_ms=F(3, INT),
+        connecting_ms=F(4, INT),
+        signing_in_ms=F(5, INT),
+        transferring_ms=F(6, INT)),
+    # One for each call to a remote.
     TransportObservation=Msg(
         repository_path=F(1, STR),
         remote=F(2, STR),
@@ -1097,7 +1110,9 @@ SCHEMA = schema(
         selection_source=F(5, Ref.TransportSelectionSource),
         credential_offered=F(6, BOOL),
         authenticated=F(7, BOOL, optional=True),
-        public_key_fingerprint=F(8, STR, optional=True)),
+        public_key_fingerprint=F(8, STR, optional=True),
+        # Absent for a call that libgit2 carries itself: over HTTPS, or to a local path.
+        connection=F(9, Ref.TransportConnection, optional=True)),
     # URL scheme preference for members on known hosts (github.com, gitlab.com,
     # bitbucket.org); `manifest` means the URL as written. Added 2026-09-12
     # (gwz-dev dev-docs/GwzUrlSchemePlan.md §2.7).

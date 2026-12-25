@@ -1,3 +1,6 @@
+use std::num::NonZeroUsize;
+use std::path::PathBuf;
+
 #[cfg(test)]
 use super::*;
 
@@ -23,6 +26,10 @@ pub struct Git2Repository {
     pub(crate) programs: crate::git::programs::Programs,
     pub(crate) process: Option<Process>,
     pub(crate) connector: Option<std::sync::Arc<dyn gwz_connect::Connector>>,
+    /// What the connector may have open to one host at a time.
+    pub(crate) per_host: Option<NonZeroUsize>,
+    /// What `~/` stands for in the path of an SSH identity.
+    pub(crate) home: Option<PathBuf>,
 }
 
 /// Compatibility name for existing callers.
@@ -58,6 +65,8 @@ impl Git2Backend {
             programs: Default::default(),
             process: None,
             connector: None,
+            per_host: NonZeroUsize::new(crate::operation::DEFAULT_MAX_PER_HOST),
+            home: None,
         }
     }
 
@@ -103,8 +112,18 @@ impl Git2Backend {
         }
     }
 
+    /// The same backend, with the user's home folder. Without it the path of an SSH
+    /// identity cannot begin with `~/`.
+    pub fn with_home(self, home: PathBuf) -> Self {
+        Self {
+            home: Some(home),
+            ..self
+        }
+    }
+
     /// The same backend, reaching every remote that `connector` serves through it and
-    /// in no other way. libgit2 reaches the others itself.
+    /// in no other way. libgit2 reaches the others itself, but none over SSH: without a
+    /// connector for it such an address is refused.
     pub fn reaching_remotes_through(
         self,
         connector: std::sync::Arc<dyn gwz_connect::Connector>,

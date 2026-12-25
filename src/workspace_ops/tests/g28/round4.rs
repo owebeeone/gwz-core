@@ -6,7 +6,7 @@ use std::fs;
 use std::path::Path;
 
 use crate::SyncBehavior;
-use crate::git::{Git2Backend, GitBackend};
+use crate::git::Git2Backend;
 use crate::model::ErrorCode;
 
 use super::round1::{commit_change, push_root_commit, typechange_workspace};
@@ -140,6 +140,7 @@ fn row31c_untracked_hard_link_of_a_removed_tracked_file_is_an_ordinary_collision
 cfg_if::cfg_if! {
     if #[cfg(target_os = "macos")] {
         use super::round3::MODES;
+        use crate::git::GitBackend;
 
         const NFC_DIRECTORY: &str = "caf\u{e9}";
         const NFD_DIRECTORY: &str = "cafe\u{301}";

@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 
 #[cfg(test)]
@@ -52,11 +53,8 @@ cfg_if::cfg_if! {
 }
 pub use transport_observations::TransportObservations;
 pub(crate) use transport_support::identity::has_options as has_transport_options;
-pub(crate) use transport_support::identity::{
-    resolve_path as resolve_ssh_identity_path, validate_file as validate_ssh_identity_file,
-};
 pub use transport_support::{
-    DEFAULT_SERVER_TIMEOUT_MS, configure_server_timeout_ms, set_server_timeout_ms,
+    DEFAULT_SERVER_TIMEOUT_MS, configure_server_timeout_ms, server_silence, set_server_timeout_ms,
 };
 pub use types::*;
 
@@ -192,6 +190,11 @@ impl GitBackend for Git2Backend {
     fn transport_observations(&self) -> Option<TransportObservations> {
         Some(self.observations.clone())
     }
+    fn ssh_identity_file(&self, start: &Path, value: &str) -> ModelResult<PathBuf> {
+        let path = transport_support::identity::resolve_path(start, self.home.as_deref(), value)?;
+        transport_support::identity::validate_file(&path)?;
+        Ok(path)
+    }
     fn remote_identity(&self, path: &Path, remote: &str) -> ModelResult<Option<String>> {
         transport_support::identity::configured_identity(path, remote)
     }
@@ -203,17 +206,18 @@ impl GitBackend for Git2Backend {
     ) -> ModelResult<()> {
         transport_support::identity::set_configured_identity(path, remote, value)
     }
-    fn with_transport(
-        &self,
-        start: &Path,
-        options: Option<&crate::TransportOptions>,
-    ) -> ModelResult<Option<Self>> {
+    fn with_transport(&self, start: &Path, meta: &crate::RequestMeta) -> ModelResult<Option<Self>> {
         let empty = crate::TransportOptions::default();
+        let options = meta.transport.as_ref().unwrap_or(&empty);
+        let home = self.home.as_deref();
         let identities =
-            transport_support::identity::Selection::from_options(start, options.unwrap_or(&empty))?;
+            transport_support::identity::Selection::from_options(start, home, options)?;
         identities.validate_files()?;
+        let policy = meta.policy.as_ref();
+        let per_host = policy.and_then(|policy| policy.max_connections_per_host);
         Ok(Some(Self {
             identities,
+            per_host: NonZeroUsize::new(crate::operation::resolve_per_host(per_host)),
             observations: Default::default(),
             ..self.clone()
         }))

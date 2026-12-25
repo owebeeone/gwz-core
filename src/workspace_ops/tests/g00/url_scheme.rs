@@ -5,7 +5,7 @@
 use super::private_members::RefusingServer;
 use super::*;
 use crate::git::UrlScheme;
-use crate::model::ModelResult;
+use crate::model::{ModelError, ModelResult};
 use crate::test_backend::call;
 use crate::workspace_ops::url_scheme_state::{
     EffectiveUrlScheme, URL_SCHEME_STATE_PATH, UrlSchemeSource, append_url_scheme_hint,
@@ -335,53 +335,25 @@ fn a_remote_identity_override_conflicts_with_https_before_any_network() {
 
 #[test]
 fn hints_name_the_https_remedy_only_for_ssh_forms_on_known_hosts() {
-    let identity = "SSH key authentication failed (no usable identity in the ssh-agent); run `ssh-add` or check your SSH setup".to_owned();
-    let hinted = append_url_scheme_hint(
-        identity.clone(),
-        "git@github.com:o/r.git",
-        UrlScheme::Manifest,
-    );
-    assert!(hinted.starts_with(&identity));
-    assert!(
-        hinted.ends_with("retry with --url-scheme https or set GWZ_URL_SCHEME=https"),
-        "{hinted}"
-    );
-    assert_eq!(
-        append_url_scheme_hint(identity.clone(), "git@github.com:o/r.git", UrlScheme::Https),
-        identity
-    );
-    assert_eq!(
-        append_url_scheme_hint(
-            identity.clone(),
-            "git@example.com:o/r.git",
-            UrlScheme::Manifest
-        ),
-        identity
-    );
-    assert_eq!(
-        append_url_scheme_hint(
-            identity.clone(),
-            "https://github.com/o/r.git",
-            UrlScheme::Manifest
-        ),
-        identity
-    );
-    let hostkey = "invalid or unknown remote ssh hostkey".to_owned();
-    let hinted = append_url_scheme_hint(
-        hostkey.clone(),
-        "ssh://git@gitlab.com/o/r.git",
-        UrlScheme::Ssh,
-    );
-    assert!(hinted.contains("ssh -T git@gitlab.com"), "{hinted}");
-    assert!(
-        hinted.ends_with("retry with --url-scheme https"),
-        "{hinted}"
-    );
-    let other = "unexpected http status code: 500".to_owned();
-    assert_eq!(
-        append_url_scheme_hint(other.clone(), "git@github.com:o/r.git", UrlScheme::Ssh),
-        other
-    );
+    let hinted = |code, url: &str, scheme| {
+        append_url_scheme_hint(ModelError::new(code, "no"), url, scheme).message
+    };
+    let ssh = "git@github.com:o/r.git";
+    let (manifest, refused) = (UrlScheme::Manifest, ErrorCode::SignInRefused);
+    for code in [refused, ErrorCode::ServerIdentityRefused] {
+        assert_eq!(
+            hinted(code, ssh, manifest),
+            "no; for public repositories, retry with --url-scheme https or set GWZ_URL_SCHEME=https"
+        );
+    }
+    for (code, url, scheme) in [
+        (refused, ssh, UrlScheme::Https),
+        (refused, "git@example.com:o/r.git", manifest),
+        (refused, "https://github.com/o/r.git", manifest),
+        (ErrorCode::RemoteUnreachable, ssh, manifest),
+    ] {
+        assert_eq!(hinted(code, url, scheme), "no", "{code:?} {url}");
+    }
 }
 
 #[test]

@@ -296,7 +296,7 @@ fn with_member_context(
         error.member_path = Some(member.path.clone());
     }
     if let Some(url) = clone_url {
-        error.message = append_url_scheme_hint(std::mem::take(&mut error.message), url, url_scheme);
+        error = append_url_scheme_hint(error, url, url_scheme);
     }
     error
 }

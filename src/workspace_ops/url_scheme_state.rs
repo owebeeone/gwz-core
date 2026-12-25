@@ -12,7 +12,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 
 use crate::artifact;
-use crate::git::{KnownHost, UrlResolution, UrlScheme, UrlSchemeRefusal, known_host, uses_ssh};
+use crate::git::{UrlResolution, UrlScheme, UrlSchemeRefusal, known_host, uses_ssh};
 use crate::model::{ErrorCode, ModelError, ModelResult};
 
 /// Workspace-relative path of the recorded preference.
@@ -229,26 +229,22 @@ pub(crate) fn url_scheme_refusal_error(
     error
 }
 
-/// Appends the remedy to the two SSH failures a reader without keys meets on a
-/// known host, when the effective URL is an ssh form and https was not already
-/// the scheme in use. Any other message is returned unchanged.
-pub(crate) fn append_url_scheme_hint(message: String, url: &str, scheme: UrlScheme) -> String {
-    if scheme == UrlScheme::Https || !uses_ssh(url) {
-        return message;
+/// Adds the remedy to the two failures that a reader without keys meets on a known host,
+/// when the effective URL is an ssh form and https was not already the scheme in use. Any
+/// other error is returned unchanged.
+pub(crate) fn append_url_scheme_hint(
+    mut error: ModelError,
+    url: &str,
+    scheme: UrlScheme,
+) -> ModelError {
+    let remediable = matches!(
+        error.code,
+        ErrorCode::SignInRefused | ErrorCode::ServerIdentityRefused
+    );
+    if remediable && scheme != UrlScheme::Https && uses_ssh(url) && known_host(url).is_some() {
+        error.message.push_str(IDENTITY_HINT);
     }
-    let Some(host) = known_host(url) else {
-        return message;
-    };
-    if message.contains("no usable identity in the ssh-agent") {
-        return format!("{message}{IDENTITY_HINT}");
-    }
-    if message.contains("invalid or unknown remote ssh hostkey") {
-        return format!(
-            "{message}; run ssh -T git@{} once to record the host key, or retry with --url-scheme https",
-            KnownHost::host(host)
-        );
-    }
-    message
+    error
 }
 
 /// The wire form of one member's resolution.

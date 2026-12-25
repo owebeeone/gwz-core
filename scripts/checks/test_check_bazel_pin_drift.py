@@ -448,7 +448,7 @@ class BazelPinDriftTest(unittest.TestCase):
             tree.check(), "gwz-core/bazel/git2.BUILD.bazel: `@gwz_core_crates//:rustix` is missing"
         )
 
-    def test_what_gwz_core_does_not_use_needs_no_pin(self) -> None:
+    def test_what_no_program_uses_needs_no_pin(self) -> None:
         tree = self.core_tree()
         process = tree.root / "gwz-crates" / "crates" / "gwz-process"
         optional = '[dependencies]\nrussh = { version = "1", optional = true }\n\n[target.'
@@ -459,8 +459,22 @@ class BazelPinDriftTest(unittest.TestCase):
         (other / "Cargo.toml").write_text(manifest, encoding="utf-8")
         result = tree.check()
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
-        self.assertIn("gwz-process: gwz-core does not turn on its russh", result.stdout)
-        self.assertIn("gwz-ssh: gwz-core does not use it yet", result.stdout)
+        self.assertIn("gwz-process: no program turns on its russh", result.stdout)
+        self.assertIn("gwz-ssh: no program uses it yet", result.stdout)
+
+        # Once a program uses it, it needs a pin at the version in the program's lock.
+        lock = tree.root / "Cargo.lock"
+        held = lock_package("gwz-ssh", "0.1.0", ["russh"]) + "\n" + lock_package("russh", "1.2.3")
+        lock.write_text(lock.read_text(encoding="utf-8") + held, encoding="utf-8")
+        (other / "BUILD.bazel").write_text('deps = ["@gwz_core_crates//:russh"]\n', encoding="utf-8")
+        self.assert_refused(tree.check(), "direct dependency 'russh' has no crate.spec")
+        tree.edit(tree.root / "MODULE.bazel", 'crate.from_specs(name = "gwz_core_crates")',
+            'crate.spec(package = "russh", version = "=1.2.4", repositories = ["gwz_core_crates"])\n'
+            'crate.from_specs(name = "gwz_core_crates")')
+        self.assert_refused(tree.check(), "crate.spec 'russh' pins 1.2.4 but Cargo.lock resolved 1.2.3")
+        tree.edit(tree.root / "MODULE.bazel", "=1.2.4", "=1.2.3")
+        result = tree.check()
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
 
         # A crate of gwz-core itself is always in its lock.
         tree = self.core_tree()

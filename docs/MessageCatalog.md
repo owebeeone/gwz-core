@@ -1065,6 +1065,17 @@ has no service method and no handler that executes commands.
 | file_identity | 1 | bool | no | no | - |
 | exact_agent_identity | 2 | bool | no | no | - |
 
+### TransportConnection
+
+| Field | Tag | Type | Optional | Transient | Merge |
+| --- | --- | --- | --- | --- | --- |
+| reused | 1 | bool | no | no | - |
+| attempts | 2 | int | no | no | - |
+| waiting_ms | 3 | int | no | no | - |
+| connecting_ms | 4 | int | no | no | - |
+| signing_in_ms | 5 | int | no | no | - |
+| transferring_ms | 6 | int | no | no | - |
+
 ### TransportObservation
 
 | Field | Tag | Type | Optional | Transient | Merge |
@@ -1077,6 +1088,7 @@ has no service method and no handler that executes commands.
 | credential_offered | 6 | bool | no | no | - |
 | authenticated | 7 | bool | yes | no | - |
 | public_key_fingerprint | 8 | str | yes | no | - |
+| connection | 9 | TransportConnection | yes | no | - |
 
 ### MemberUrlResolution
 

@@ -132,7 +132,7 @@ pub(crate) fn verify_checkout_state(path: &Path, expected: git2::Oid) -> ModelRe
 pub(crate) fn git_error(error: git2::Error) -> ModelError {
     ModelError::new(
         ErrorCode::GitCommandFailed,
-        super::error_text::message(&error, None),
+        gwz_repo_inspect::safe_git_message(&error, None),
     )
 }
 
@@ -140,7 +140,7 @@ pub(crate) fn git_error(error: git2::Error) -> ModelError {
 pub(crate) fn git_error_at(path: &std::path::Path, error: git2::Error) -> ModelError {
     ModelError::new(
         ErrorCode::GitCommandFailed,
-        super::error_text::message(&error, Some(path)),
+        gwz_repo_inspect::safe_git_message(&error, Some(path)),
     )
 }
 

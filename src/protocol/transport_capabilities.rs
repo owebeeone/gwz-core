@@ -11,7 +11,8 @@ pub fn handle(request: TransportCapabilitiesRequest) -> ModelResult<TransportCap
     }
     Ok(TransportCapabilitiesResponse {
         file_identity: true,
-        exact_agent_identity: false,
+        // A public key file selects that key in the SSH agent.
+        exact_agent_identity: true,
     })
 }
 
@@ -41,13 +42,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn capabilities_distinguish_file_from_exact_agent_support() {
+    fn a_key_file_and_one_key_of_the_agent_can_be_selected() {
         let response = handle(TransportCapabilitiesRequest {
             schema_version: "gwz.protocol/v0".to_owned(),
         })
         .unwrap();
         assert!(response.file_identity);
-        assert!(!response.exact_agent_identity);
+        assert!(response.exact_agent_identity);
         assert_eq!(
             handle(TransportCapabilitiesRequest {
                 schema_version: "gwz.protocol/future".to_owned(),

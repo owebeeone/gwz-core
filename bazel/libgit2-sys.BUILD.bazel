@@ -4,16 +4,13 @@ load("@rules_rust//rust:defs.bzl", "rust_library")
 
 _FEATURES = [
     "https",
-    "libssh2-sys",
     "openssl-sys",
-    "ssh",
     "unstable-sha256",
     "vendored",
 ]
 
 # The build script also takes from these where their C headers are.
 _LINKED = [
-    "@gwz_core_crates//:libssh2-sys",
     "@gwz_core_crates//:libz-sys",
 ] + select({
     "@platforms//os:windows": [],

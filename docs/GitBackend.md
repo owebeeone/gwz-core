@@ -49,20 +49,24 @@ something fails its command.
 `Git2Backend::reaching_remotes_through(connector)` takes a `gwz_connect::Connector`.
 Every remote that it serves is then reached through it and in no other way, clones
 included, and its failures keep their kind. A cancel ends such a call without ending the
-process. libgit2 reaches all other remotes itself, and every remote if no connector is
-given. The `gwz` program gives none.
+process. libgit2 reaches all other remotes itself, but not over SSH: without a connector
+for it, an SSH address is refused with `invalid_request`. The `gwz` program and `gwz-py`
+give `gwz_ssh::Ssh`, with the settings of `gwz_ssh::Settings::from_environment`, one for
+each operation. The connector is told `max_connections_per_host`.
 
-`git::set_server_timeout_ms(ms)` sets libgit2's process-wide SSH/network server
+`Git2Backend::with_home(folder)` names the folder that `~/` in an identity stands for.
+Give it the home folder of those settings, whose `.ssh/known_hosts` counts. Without it,
+such an identity is refused.
+
+`git::set_server_timeout_ms(ms)` sets libgit2's process-wide network server
 timeout. Call it once at process startup before network operations or worker
-threads begin. A positive value prevents stalled SSH handshakes from hanging
+threads begin. A positive value prevents a silent server from hanging the call
 forever; `0` disables the timeout. Without the call the timeout is 9 seconds
-(`git::DEFAULT_SERVER_TIMEOUT_MS`).
+(`git::DEFAULT_SERVER_TIMEOUT_MS`). `git::server_silence()` is the same time for a
+connector.
 
 A configured credential helper is asked once per connection attempt. A refused
 answer ends the attempt.
-
-On Windows, `SSH_AUTH_SOCK` must be unset or a local pipe (`\\.\pipe\<name>`)
-unless Pageant is running.
 
 A failed clone, fetch, push, listing or remote file read reports why under its
 own code, from `remote_unreachable` to `remote_busy` (see
@@ -74,11 +78,8 @@ refusal. libgit2 does not always say why: a failure it leaves open stays
 
 Credential behavior is intentionally bounded:
 
-- SSH uses `ssh-agent` and offers the agent identity once per connection.
-- If the agent identity is rejected, GWZ returns a clear authentication error
-  rather than retrying indefinitely. If the server's answer came too late, the
-  error is a timeout (`remote_timed_out`) and not a rejected identity.
-- Username credentials are supplied when libgit2 asks for username-only auth.
+- Over SSH the connector signs in. The core tells it the key file that was chosen for the
+  remote, if any, and hands it no secret; `gwz-ssh` describes the rest.
 - A user name and password come from Git's credential helpers, when they are
   allowed and the server has asked. `git credential fill` asks them, so the
   system and global settings, `credential.<url>.*` included, decide as for `git`
@@ -107,9 +108,8 @@ exchange:
   effect. The admitted directory is canonicalised and handed to libgit2 as
   a `file://` URL (LCM1.0c-rem1, Code P2-1): libgit2 matches its transport
   table by prefix before its heuristics, and the heuristic for a bare
-  string on macOS/Linux selects SSH for any `:` in the string before it
-  tests for a directory, so a bare path under a `:`-containing directory
-  left the local transport and failed as a host lookup. With the `file://`
+  string on macOS/Linux looks for SSH for any `:` in the string before it
+  tests for a directory. With the `file://`
   form the local transport is the only one that can run, whatever the path
   contains (`anonymous_ports_stay_local_for_a_peer_path_containing_a_colon`);
   results and error messages name the path the caller passed.

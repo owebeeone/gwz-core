@@ -199,7 +199,14 @@ from taut.ir.load import load_schema
 # removing exactly those eight enum members from the new IR reproduced the
 # previous pin below exactly.
 #   was: 4d377a496c8905293b5e9b53392b70867cf6dafccbb623841a623dbd2d555f14
-PRE_LOG_WIRE_SHA256 = "671c7756edcf9a47a42568fc913bac12881361334d8dfdcb113d8af54ed780c7"
+#
+# Moved deliberately again on 2026-12-26, when a call to a remote began to say how
+# its connection came about: it adds exactly the message TransportConnection and the
+# optional field TransportObservation.connection (slot 9). Older clients pass over it.
+# MEASURED additive, not assumed: removing exactly those two from the new IR
+# reproduced the previous pin below exactly.
+#   was: 671c7756edcf9a47a42568fc913bac12881361334d8dfdcb113d8af54ed780c7
+PRE_LOG_WIRE_SHA256 = "f15ce59f6c6d3bff528b38ae75a1bcb8baf322521491e43ca7d125697955ad97"
 LOG_METHODS = {"log", "log.output"}
 
 

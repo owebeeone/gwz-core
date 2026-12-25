@@ -246,12 +246,12 @@ pub(super) fn add_remote(
 ///
 /// LCM1.0c-rem1 (Code P2-1). libgit2 selects a transport by URL prefix first
 /// (`file://` is its local transport) and falls back to heuristics for a bare
-/// string; on non-Windows hosts the heuristic treats ANY `:` in the string
-/// as scp-style SSH syntax before it tests for a directory
-/// (`libgit2/src/libgit2/transport.c`, `transport_find_fn`), and this crate
-/// builds libgit2 with the SSH transport. A bare path such as
-/// `/Users/x/gwz:lane/A` -- ordinary on macOS -- therefore left the local
-/// transport and failed as a host lookup. The `file://` form makes the local
+/// string; on non-Windows hosts the heuristic takes ANY `:` in the string
+/// for scp-style SSH syntax before it tests for a directory
+/// (`libgit2/src/libgit2/transport.c`, `transport_find_fn`). While GWZ built
+/// libgit2 with its SSH transport, a bare path such as `/Users/x/gwz:lane/A`
+/// -- ordinary on macOS -- therefore left the local transport and failed as
+/// a host lookup. The `file://` form makes the local
 /// transport the only one that can run for every admitted directory;
 /// libgit2 percent-decodes it back to the path (`util/fs_path.c`,
 /// `git_fs_path_fromurl`). Callers keep passing paths: a `file://` INPUT is
@@ -537,15 +537,15 @@ fn local_push_remote<'repo>(
 
 /// Whether libgit2 1.9.7 serves `url` with its local transport (`transport.c`,
 /// `transport_find_fn`): a `file://` URL, or one without a smart transport's
-/// prefix that names an existing directory. Except on Windows, a `:` in such a
-/// URL selects SSH before the directory is tested. gwz registers no transport.
+/// prefix that names an existing directory. GWZ's libgit2 has no SSH, so a `:` in it
+/// makes no difference, and gwz registers no transport.
 fn served_by_local_transport(url: &str) -> bool {
     match parse(url, Platform::native()).kind() {
         Kind::File => true,
         Kind::Ssh | Kind::Git | Kind::Https | Kind::Http => false,
         // gwz-git-url refuses a path that is not UTF-8; libgit2 still serves it.
         Kind::Invalid(Problem::BadEncoding) => url.starts_with("file://"),
-        _ => (cfg!(windows) || !url.contains(':')) && Path::new(url).is_dir(),
+        _ => Path::new(url).is_dir(),
     }
 }
 

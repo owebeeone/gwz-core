@@ -2597,6 +2597,38 @@ impl TransportCapabilitiesResponse {
 }
 
 #[derive(Clone, Debug, PartialEq, Default)]
+pub struct TransportConnection {
+    pub reused: bool,
+    pub attempts: i64,
+    pub waiting_ms: i64,
+    pub connecting_ms: i64,
+    pub signing_in_ms: i64,
+    pub transferring_ms: i64,
+}
+impl TransportConnection {
+    pub fn to_cbor(&self) -> Cbor {
+        Cbor::Map(vec![
+            (1, Cbor::Bool(self.reused)),
+            (2, Cbor::Int(self.attempts)),
+            (3, Cbor::Int(self.waiting_ms)),
+            (4, Cbor::Int(self.connecting_ms)),
+            (5, Cbor::Int(self.signing_in_ms)),
+            (6, Cbor::Int(self.transferring_ms)),
+        ])
+    }
+    pub fn from_cbor(c: &Cbor) -> Result<Self, DecodeError> {
+        Ok(Self {
+            reused: c.try_get(1)?.try_bool()?,
+            attempts: c.try_get(2)?.try_int()?,
+            waiting_ms: c.try_get(3)?.try_int()?,
+            connecting_ms: c.try_get(4)?.try_int()?,
+            signing_in_ms: c.try_get(5)?.try_int()?,
+            transferring_ms: c.try_get(6)?.try_int()?,
+        })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Default)]
 pub struct TransportObservation {
     pub repository_path: String,
     pub remote: String,
@@ -2606,6 +2638,7 @@ pub struct TransportObservation {
     pub credential_offered: bool,
     pub authenticated: Option<bool>,
     pub public_key_fingerprint: Option<String>,
+    pub connection: Option<TransportConnection>,
 }
 impl TransportObservation {
     pub fn to_cbor(&self) -> Cbor {
@@ -2618,6 +2651,7 @@ impl TransportObservation {
             (6, Cbor::Bool(self.credential_offered)),
             (7, match &self.authenticated { Some(v) => Cbor::Bool(*v), None => Cbor::Null }),
             (8, match &self.public_key_fingerprint { Some(v) => Cbor::Text(v.clone()), None => Cbor::Null }),
+            (9, match &self.connection { Some(v) => v.to_cbor(), None => Cbor::Null }),
         ])
     }
     pub fn from_cbor(c: &Cbor) -> Result<Self, DecodeError> {
@@ -2630,6 +2664,7 @@ impl TransportObservation {
             credential_offered: c.try_get(6)?.try_bool()?,
             authenticated: { let v = c.try_get(7)?; if v.is_null() { None } else { Some(v.try_bool()?) } },
             public_key_fingerprint: { let v = c.try_get(8)?; if v.is_null() { None } else { Some(v.try_text()?) } },
+            connection: { let v = c.try_get(9)?; if v.is_null() { None } else { Some(TransportConnection::from_cbor(v)?) } },
         })
     }
 }

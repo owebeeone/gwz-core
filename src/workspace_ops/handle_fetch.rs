@@ -58,7 +58,7 @@ where
     B: GitBackend + RemoteGit + MergeAuthorityBackend + Sync,
 {
     let start = invocation_start(start, &request.meta)?;
-    let scoped_backend = backend.with_transport(&start, request.meta.transport.as_ref())?;
+    let scoped_backend = backend.with_transport(&start, &request.meta)?;
     let backend = scoped_backend.as_ref().unwrap_or(backend);
     handle_fetch_with_events_in(backend, call, &start, request, operation_id, events)
 }

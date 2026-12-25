@@ -1,9 +1,7 @@
 use std::path::Path;
 
 use super::*;
-use crate::git::{
-    GitBackend, MergeAuthorityBackend, resolve_ssh_identity_path, validate_ssh_identity_file,
-};
+use crate::git::{GitBackend, MergeAuthorityBackend};
 use crate::model::{ErrorCode, ModelError, ModelResult};
 use crate::operation::{OpenMergeCommand, OperationRequest};
 
@@ -35,8 +33,7 @@ pub fn handle_remote_identity<B: GitBackend + MergeAuthorityBackend>(
     }
     let desired = match (request.op, request.private_key_path.as_deref()) {
         (crate::RemoteIdentityOp::Set, Some(value)) => {
-            let path = resolve_ssh_identity_path(&start, value)?;
-            validate_ssh_identity_file(&path)?;
+            let path = backend.ssh_identity_file(&start, value)?;
             Some(
                 path.to_str()
                     .ok_or_else(|| {

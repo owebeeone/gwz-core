@@ -1,7 +1,6 @@
 use super::transport_observations::TransportAttempt;
 use super::*;
 use crate::git::remote::subtransport::Subtransport;
-use crate::git::remote_failure::unanswered_sign_in;
 use gwz_connect::{CallContext, Choice, Shape};
 use gwz_credentials::HelperError;
 use gwz_process::Program;
@@ -13,14 +12,8 @@ mod server;
 
 pub(crate) use server::{Server, reaching};
 
-cfg_if::cfg_if! {
-    if #[cfg(any(windows, test))] {
-        mod agent_sock;
-    }
-}
-
-/// The SSH and network stall limit when the caller configures none. A sign-in
-/// at a large host can take several seconds.
+/// The network stall limit when the caller configures none. A sign-in at a large
+/// host can take several seconds.
 pub const DEFAULT_SERVER_TIMEOUT_MS: i32 = 9000;
 
 /// How long Git's credential helpers may take for one answer: enough to sign in
@@ -76,6 +69,16 @@ pub fn configure_server_timeout_ms(ms: i32) -> ModelResult<()> {
         state.milliseconds = Some(ms);
     }
     Ok(())
+}
+
+/// How long a server may be silent, for whoever builds a connector. `None` is no limit.
+pub fn server_silence() -> Option<Duration> {
+    let state = TIMEOUT_STATE
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let milliseconds = state.milliseconds.unwrap_or(DEFAULT_SERVER_TIMEOUT_MS);
+    let milliseconds = u64::try_from(milliseconds).unwrap_or_default();
+    (milliseconds > 0).then(|| Duration::from_millis(milliseconds))
 }
 
 fn apply_server_timeout(ms: i32) -> ModelResult<()> {
@@ -211,9 +214,6 @@ pub(crate) fn remote_callbacks<'a>(
     let watched = call.clone();
     callbacks.sideband_progress(move |_| watched.check().is_ok());
     let watched = call.clone();
-    // libgit2 re-invokes this after each auth rejection; track SSH attempts so we offer
-    // the agent once and then fail, instead of re-offering a dead credential forever.
-    let mut ssh_attempts = 0u32;
     // A helper is asked once per attempt: libgit2 calls again when the server
     // refuses the answer, and the same helper would only give it again.
     let mut helpers = backend.credential_helpers;
@@ -228,9 +228,8 @@ pub(crate) fn remote_callbacks<'a>(
             shape,
             call: call.clone(),
             choice: Choice {
-                identity: identity.as_ref().map(|identity| identity.path.clone()),
-                // The operation itself makes no more calls to a host at a time.
-                per_host: None,
+                identity: identity.map(|identity| identity.path),
+                per_host: backend.per_host,
             },
             attempt: attempt.clone(),
             line: Default::default(),
@@ -254,12 +253,6 @@ pub(crate) fn remote_callbacks<'a>(
                  address names; set the remote to the new address with `git remote set-url`",
             ));
         }
-        if ssh_attempts != 0 && allowed_types.is_ssh_key() {
-            if let Some(unanswered) = unanswered_sign_in() {
-                return Err(unanswered);
-            }
-            attempt.rejected();
-        }
         if helper_answered && allowed_types.is_user_pass_plaintext() {
             attempt.rejected();
             return Err(git2::Error::new(
@@ -273,89 +266,42 @@ pub(crate) fn remote_callbacks<'a>(
             attempt.rejected();
             return Err(unanswered);
         }
-        let credential = if let Some(identity) = &identity {
-            explicit_credential(
-                identity,
-                username_from_url,
-                allowed_types,
-                &mut ssh_attempts,
-            )
-        } else {
-            // A cancel ends a helper, and so this call too.
-            drop(working.take());
-            let address = server.asking(url, username_from_url);
-            let credential = remote_credential(
-                &watched,
-                address.as_deref(),
-                username_from_url,
-                allowed_types,
-                helpers,
-                &mut ssh_attempts,
-            );
-            go_on(&watched)?;
-            working = at_work(&watched);
-            if allowed_types.is_user_pass_plaintext() {
-                helpers = CredentialHelperPolicy::Disabled;
-                helper_answered = credential
-                    .as_ref()
-                    .is_ok_and(|value| credential_kind(value).is_user_pass_plaintext());
+        // A cancel ends a helper, and so this call too.
+        drop(working.take());
+        let address = server.asking(url, username_from_url);
+        let credential = remote_credential(
+            &watched,
+            address.as_deref(),
+            username_from_url,
+            allowed_types,
+            helpers,
+        );
+        go_on(&watched)?;
+        working = at_work(&watched);
+        if allowed_types.is_user_pass_plaintext() {
+            helpers = CredentialHelperPolicy::Disabled;
+            helper_answered = credential
+                .as_ref()
+                .is_ok_and(|value| credential_kind(value).is_user_pass_plaintext());
+        }
+        let credential = match credential {
+            // Only on Windows does libgit2 know how to use it.
+            Err(unanswered) if cfg!(windows) && allowed_types.is_default() => {
+                session_offered = Some(unanswered);
+                git2::Cred::default()
             }
-            match credential {
-                // Only on Windows does libgit2 know how to use it.
-                Err(unanswered) if cfg!(windows) && allowed_types.is_default() => {
-                    session_offered = Some(unanswered);
-                    git2::Cred::default()
-                }
-                credential => credential,
-            }
+            credential => credential,
         };
         if let Ok(credential) = &credential {
-            let kind = credential_kind(credential);
-            if !kind.is_username() {
-                let method = if identity.is_some() {
-                    crate::TransportCredentialMethod::File
-                } else if kind.is_ssh_key() {
-                    crate::TransportCredentialMethod::Agent
-                } else if kind.is_user_pass_plaintext() {
-                    crate::TransportCredentialMethod::Helper
-                } else {
-                    crate::TransportCredentialMethod::Unknown
-                };
-                attempt.offered(method);
-            }
+            let helper = credential_kind(credential).is_user_pass_plaintext();
+            attempt.offered(match helper {
+                true => crate::TransportCredentialMethod::Helper,
+                false => crate::TransportCredentialMethod::Unknown,
+            });
         }
         credential
     });
     callbacks
-}
-
-/// Explicit authority never enters the ambient agent/helper credential path.
-pub(crate) fn explicit_credential(
-    identity: &identity::SelectedIdentity,
-    username_from_url: Option<&str>,
-    allowed_types: git2::CredentialType,
-    ssh_attempts: &mut u32,
-) -> Result<git2::Cred, git2::Error> {
-    let username = username_from_url.unwrap_or("git");
-    if allowed_types.is_ssh_key() {
-        if *ssh_attempts != 0 {
-            return Err(git2::Error::new(
-                git2::ErrorCode::Auth,
-                git2::ErrorClass::Callback,
-                "selected SSH identity was rejected or unavailable (encrypted file keys require exact-agent support, which is unavailable); no agent fallback was attempted",
-            ));
-        }
-        *ssh_attempts = 1;
-        return git2::Cred::ssh_key(username, None, &identity.path, None);
-    }
-    if allowed_types.is_username() {
-        return git2::Cred::username(username);
-    }
-    Err(git2::Error::new(
-        git2::ErrorCode::Auth,
-        git2::ErrorClass::Callback,
-        "remote did not accept selected SSH authentication; no credential fallback was attempted",
-    ))
 }
 
 /// `url` is what a credential helper is asked about; see [`Server::asking`].
@@ -365,37 +311,7 @@ pub(crate) fn remote_credential(
     username_from_url: Option<&str>,
     allowed_types: git2::CredentialType,
     credential_helpers: CredentialHelperPolicy,
-    ssh_attempts: &mut u32,
 ) -> Result<git2::Cred, git2::Error> {
-    let username = username_from_url.unwrap_or("git");
-    if allowed_types.is_ssh_key() {
-        // Offer the ssh-agent once. If libgit2 asks again, that attempt was rejected and
-        // we have nothing else — return an error so it stops rather than looping forever.
-        *ssh_attempts += 1;
-        if *ssh_attempts > 1 {
-            return Err(git2::Error::new(
-                git2::ErrorCode::Auth,
-                git2::ErrorClass::Callback,
-                "SSH key authentication failed (no usable identity in the ssh-agent); \
-                 run `ssh-add` or check your SSH setup",
-            ));
-        }
-        cfg_if::cfg_if! {
-            if #[cfg(windows)] {
-                if let Some(refusal) = agent_sock::current_refusal() {
-                    return Err(git2::Error::new(
-                        git2::ErrorCode::Auth,
-                        git2::ErrorClass::Callback,
-                        refusal,
-                    ));
-                }
-            }
-        }
-        return git2::Cred::ssh_key_from_agent(username);
-    }
-    if allowed_types.is_username() {
-        return git2::Cred::username(username);
-    }
     let mut unanswered = git2::Error::new(
         git2::ErrorCode::Auth,
         git2::ErrorClass::Callback,
@@ -436,7 +352,7 @@ pub(crate) fn helper_credential(
     let call = call.with_deadline(Instant::now() + limit);
     match gwz_credentials::fill(&call, Program::new("git"), url, username) {
         Ok(answer) => {
-            // The name in the address goes first, and libgit2 takes no other over SSH.
+            // The name in the address goes first.
             let username = username.unwrap_or(answer.username.expose());
             git2::Cred::userpass_plaintext(username, answer.password.expose())
         }

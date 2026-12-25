@@ -72,11 +72,6 @@ fn a_helper_is_asked_about_the_host_of_the_address_and_no_other() {
         let asked = server("http://[::1]:81/r").asking(told, None);
         assert_eq!(asked.as_deref(), Some("http://[::1]:81/r"));
     }
-    let ssh = "ssh://git@good.test/r";
-    let asked = server(ssh).asking(ssh, Some("git"));
-    assert_eq!(asked.as_deref(), Some("ssh://good.test/r"));
-    let ssh = "ssh://git@good.test%2f.evil.test/r";
-    assert_eq!(server(ssh).asking(ssh, Some("git")), None);
 }
 
 #[test]
@@ -95,14 +90,7 @@ fn an_address_whose_host_two_readers_could_see_differently_is_refused() {
         let error = Server::default().set(&repo, url).unwrap_err();
         assert!(!error.message().contains(".test"), "{url}: {error}");
     }
-    for url in [
-        "http://h",
-        "https://u:p@h:1/",
-        "/a?b",
-        "h:r",
-        "file:///r",
-        "ssh://h/r",
-    ] {
+    for url in ["http://h", "https://u:p@h:1/", "/a?b", "file:///r"] {
         server(url);
     }
 }
@@ -196,16 +184,8 @@ fn an_address_is_asked_about_as_it_is_told_where_everybody_reads_it_alike() {
         ("https://me:p@ss@example.com/a.git", Some("me")),
         // As WinHTTP tells it.
         ("https://me%40b.c@example.com/a.git", Some("me@b.c")),
-        // From here on not HTTP.
-        ("ssh://me@example.com:22/a.git", Some("me")),
-        ("ssh://me@10.0.0.1/a.git", Some("me")),
-        ("ssh://me@010.0.0.1/a.git", Some("me")),
     ] {
-        let url = if told.starts_with("https") {
-            "https://EXAMPLE.com/"
-        } else {
-            told
-        };
+        let url = "https://EXAMPLE.com/";
         // The user goes beside the address and not in it, and a password nowhere.
         let (scheme, rest) = told.split_once("://").unwrap();
         let (server, path) = rest.split_once('/').unwrap();
@@ -236,15 +216,6 @@ fn what_stands_before_the_host_is_left_out_where_it_could_be_read_as_one() {
             "{told}"
         );
     }
-    for (url, told) in [
-        ("ssh://github.com#@example.com/a", "ssh://example.com/a"),
-        ("git@example.com:a/b.git", "ssh://example.com/a/b.git"),
-        ("example.com:a", "ssh://example.com/a"),
-        ("[example.com:22]:a", "ssh://example.com:22/a"),
-        ("ssh://a%40b:p%0a@example.com/a", "ssh://example.com/a"),
-    ] {
-        assert_eq!(asked(url, url, Some("git")).as_deref(), Some(told));
-    }
     let six = asked("http://[::1]:80/a", "http://::1:81/a", None);
     assert_eq!(six.as_deref(), Some("http://[::1]:81/a"));
 }
@@ -266,22 +237,6 @@ fn nothing_is_asked_where_the_host_is_not_certain() {
             Some("x\nhost=github.com"),
         ),
         ("https://ｇithub.com/", "https://ｇithub.com/a", None),
-        (
-            "ssh://github.com%2f.evil.test/a",
-            "ssh://github.com%2f.evil.test/a",
-            None,
-        ),
-        (
-            "ssh://github.com?.evil.test/a",
-            "ssh://github.com?.evil.test/a",
-            None,
-        ),
-        (
-            "a@github.com@evil.test:a",
-            "a@github.com@evil.test:a",
-            Some("a"),
-        ),
-        ("[h.test:1@evil.test]:a", "[h.test:1@evil.test]:a", None),
     ] {
         assert_eq!(asked(url, told, user), None, "{told}");
     }

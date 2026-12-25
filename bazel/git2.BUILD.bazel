@@ -11,7 +11,6 @@ rust_library(
         "https",
         "openssl-probe",
         "openssl-sys",
-        "ssh",
         "unstable-sha256",
         "vendored-libgit2",
     ],
