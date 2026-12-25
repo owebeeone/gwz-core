@@ -1,4 +1,3 @@
-use super::pull_update::checkout_keeping;
 use super::repository_support::{
     branch_ref_name, ensure_branch_at_commit, git_branch_record, open_repo, resolve_commit_oid,
 };
@@ -32,8 +31,12 @@ pub(super) fn fast_forward(
     let local_ref_name = format!("refs/heads/{branch}");
     let mut local_ref = repo.find_reference(&local_ref_name).map_err(git_error)?;
     let target_object = repo.find_object(target, None).map_err(git_error)?;
-    // Pull's rebase reaches this (`rebase_onto`).
-    checkout_keeping(&repo, &target_object).map_err(git_error)?;
+    let mut checkout = git2::build::CheckoutBuilder::new();
+    // Pull's rebase reaches this (`rebase_onto`): an ignored entry at a path the
+    // update writes is a conflict, not overwritten.
+    checkout.safe().overwrite_ignored(false);
+    repo.checkout_tree(&target_object, Some(&mut checkout))
+        .map_err(git_error)?;
     local_ref
         .set_target(target, "gwz fast-forward")
         .map_err(git_error)?;
