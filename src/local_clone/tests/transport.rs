@@ -173,10 +173,10 @@ fn fetch_anonymous_imports_when_receiver_has_a_tree_checkpoint_ref() {
     let source_commit = init_repo_with_commit(&source, false, "source");
     init_repo_with_commit(&receiver, false, "receiver");
 
-    // Codex checkpoint refs are direct refs to trees. libgit2's local
-    // transport wrongly feeds every receiver ref to a commit revwalk. Seed
-    // the same tree in both repositories so that its local-transport bug is
-    // exercised instead of being hidden by a missing-object error.
+    // Codex checkpoint refs are direct refs to trees. The local transport of
+    // the published libgit2 1.9.7 fails on such a ref of the receiver; the copy
+    // that gwz builds does not. Seed the same tree in both repositories so that
+    // a missing-object error does not hide it.
     let source_repository = git2::Repository::open(&source).unwrap();
     let tree = source_repository
         .treebuilder(None)
@@ -208,11 +208,52 @@ fn fetch_anonymous_imports_when_receiver_has_a_tree_checkpoint_ref() {
             &source.to_string_lossy(),
             &[&format!("+HEAD:{IMPORT_REF}")],
         )
-        .expect("anonymous local import falls back for tree checkpoint refs");
+        .expect("a tree checkpoint ref is no hindrance");
     assert_eq!(
         backend.read_ref(&receiver, IMPORT_REF).unwrap().as_deref(),
         Some(source_commit.as_str())
     );
+}
+
+#[test]
+fn fetch_anonymous_imports_refs_to_objects_that_are_not_commits() {
+    let temp = TempDir::new("fetch-anon-objects");
+    let source = temp.path().join("source");
+    let receiver = temp.path().join("receiver");
+    // On both sides: a tree, a blob, and an annotated tag of each.
+    let refs = [&source, &receiver].map(|path| {
+        let name = path.file_name().unwrap().to_str().unwrap();
+        init_repo_with_commit(path, false, name);
+        let repo = git2::Repository::open(path).unwrap();
+        let blob = repo.blob(name.as_bytes()).unwrap();
+        let mut tree = repo.treebuilder(None).unwrap();
+        tree.insert("file", blob, 0o100_644).unwrap();
+        let who = git2::Signature::now("t", "t@example.invalid").unwrap();
+        let mut refs = Vec::new();
+        for (kind, id) in [("tree", tree.write().unwrap()), ("blob", blob)] {
+            let object = repo.find_object(id, None).unwrap();
+            let tag = repo.tag(kind, &object, &who, "tag", false).unwrap();
+            let name = format!("refs/checkpoints/{kind}");
+            repo.reference(&name, id, false, "test").unwrap();
+            refs.extend([
+                (format!("tags/{kind}"), tag),
+                (format!("checkpoints/{kind}"), id),
+            ]);
+        }
+        refs
+    });
+
+    Git2Backend::without_credential_helpers()
+        .fetch_anonymous(&receiver, &source.to_string_lossy(), &["+refs/*:refs/in/*"])
+        .unwrap();
+    let repo = git2::Repository::open(&receiver).unwrap();
+    for (name, id) in &refs[0] {
+        let got = repo.find_reference(&format!("refs/in/{name}")).unwrap();
+        assert_eq!(got.target(), Some(*id), "{name}");
+        assert!(repo.find_object(*id, None).is_ok(), "{name}");
+    }
+    let blob = refs[0].last().unwrap().1;
+    assert_eq!(repo.find_blob(blob).unwrap().content(), b"source");
 }
 
 #[test]

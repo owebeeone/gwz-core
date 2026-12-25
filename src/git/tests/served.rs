@@ -19,16 +19,27 @@ pub(crate) struct Served {
     pub(crate) opened: Mutex<Vec<Service>>,
     /// The key files that the choices named.
     pub(crate) chosen: Mutex<Vec<Option<PathBuf>>>,
+    /// Exchanges finished with nothing unread and no complaint from Git.
     pub(crate) finished: Arc<AtomicUsize>,
+    /// The exchanges that were neither finished nor dropped.
+    pub(crate) live: Arc<AtomicUsize>,
+    /// The call that panics, or `damage` to spoil a pack.
+    pub(crate) fault: &'static str,
 }
 
 impl Served {
     pub(crate) fn new(folder: impl Into<PathBuf>) -> Arc<Self> {
+        Self::with_fault(folder, "")
+    }
+
+    pub(crate) fn with_fault(folder: impl Into<PathBuf>, fault: &'static str) -> Arc<Self> {
         Arc::new(Self {
             folder: folder.into(),
             opened: Mutex::default(),
             chosen: Mutex::default(),
             finished: Arc::default(),
+            live: Arc::default(),
+            fault,
         })
     }
 }
@@ -54,6 +65,7 @@ impl Connector for Served {
         choice: &Choice,
     ) -> Result<Box<dyn Exchange>, Failure> {
         context.check()?;
+        assert_ne!(self.fault, "open", "as the test wants");
         self.opened.lock().unwrap().push(service);
         self.chosen.lock().unwrap().push(choice.identity.clone());
         let requests = self.shape(address) == Some(Shape::Requests);
@@ -83,6 +95,7 @@ impl Connector for Served {
             .stdout(Stdio::piped())
             .spawn()
             .map_err(lost)?;
+        self.live.fetch_add(1, Ordering::SeqCst);
         Ok(Box::new(Conversation {
             input: child.stdin.take(),
             output: child.stdout.take().unwrap(),
@@ -91,6 +104,8 @@ impl Connector for Served {
             requests,
             identity: choice.identity.as_ref().map(|_| IdentityKind::KeyFile),
             finished: Arc::clone(&self.finished),
+            live: Arc::clone(&self.live),
+            fault: self.fault,
         }))
     }
 }
@@ -103,16 +118,26 @@ struct Conversation {
     requests: bool,
     identity: Option<IdentityKind>,
     finished: Arc<AtomicUsize>,
+    live: Arc<AtomicUsize>,
+    fault: &'static str,
 }
 
 impl Exchange for Conversation {
     fn read(&mut self, context: &CallContext, buffer: &mut [u8]) -> Result<usize, Failure> {
         context.check()?;
+        assert_ne!(self.fault, "read", "as the test wants");
         if self.requests {
             self.input = None;
         }
         if self.first.is_empty() {
-            return self.output.read(buffer).map_err(lost);
+            let count = self.output.read(buffer).map_err(lost)?;
+            let mut read = buffer[..count].windows(4);
+            if self.fault == "damage"
+                && let Some(pack) = read.position(|it| it == b"PACK")
+            {
+                buffer[pack] = b'p';
+            }
+            return Ok(count);
         }
         let count = self.first.len().min(buffer.len());
         buffer[..count].copy_from_slice(&self.first[..count]);
@@ -122,18 +147,19 @@ impl Exchange for Conversation {
 
     fn write(&mut self, context: &CallContext, data: &[u8]) -> Result<(), Failure> {
         context.check()?;
+        assert_ne!(self.fault, "write", "as the test wants");
         let input = self.input.as_mut().expect("a write after the answer");
         input.write_all(data).map_err(lost)
     }
 
-    /// The whole answer was read, and Git ends without a complaint.
     fn finish(&mut self, context: &CallContext) -> Result<(), Failure> {
         context.check()?;
+        assert_ne!(self.fault, "finish", "as the test wants");
         let mut rest = Vec::new();
         self.output.read_to_end(&mut rest).map_err(lost)?;
         let status = self.child.wait().map_err(lost)?;
-        assert!(rest.is_empty() && status.success(), "{status}: {rest:?}");
-        self.finished.fetch_add(1, Ordering::SeqCst);
+        let clean = rest.is_empty() && status.success();
+        self.finished.fetch_add(clean.into(), Ordering::SeqCst);
         Ok(())
     }
 
@@ -148,6 +174,7 @@ impl Exchange for Conversation {
 
 impl Drop for Conversation {
     fn drop(&mut self) {
+        self.live.fetch_sub(1, Ordering::SeqCst);
         let _ = self.child.kill();
         let _ = self.child.wait();
     }

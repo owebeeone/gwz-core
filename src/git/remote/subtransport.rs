@@ -4,10 +4,13 @@
 //! libgit2 gets a transport for one remote and one call; none is registered. It
 //! says neither when a request is complete nor when it is done with an answer.
 //! The first read after a write tells the exchange the one; the other is worked
-//! out here, from what libgit2 did last. An exchange it had not come to the end of
-//! is dropped, and so its connection is not used again.
+//! out here, from what libgit2 did last. An exchange whose request it had not ended
+//! is dropped, and so its connection is not used again. One whose answer it had
+//! begun to read is finished. Whether it read all of that cannot be told here, so
+//! [`Exchange::finish`] allows for a rest.
 
 use std::io::{self, Read, Write};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use git2::transport::{Service as Action, SmartSubtransport, SmartSubtransportStream};
@@ -92,6 +95,15 @@ impl Line {
     }
 }
 
+/// Runs calls to the connector. A panic in one is a failure here: git2 would keep
+/// it, and until then skip all that frees the exchange, or any call that comes later.
+fn contained<T>(act: impl FnOnce() -> Result<T, Failure>) -> Result<T, Failure> {
+    catch_unwind(AssertUnwindSafe(act)).unwrap_or_else(|_| {
+        let text = "gwz's own part of the connection broke down";
+        Err(Failure::new(FailureKind::Protocol, text))
+    })
+}
+
 impl Subtransport {
     /// Whatever the end of an exchange brings, the server's answer stands: a push
     /// that it reported as done is done.
@@ -102,7 +114,7 @@ impl Subtransport {
             .unwrap_or_else(PoisonError::into_inner)
             .take();
         if let Some(line) = line {
-            let _ = line.end(&self.call, self.shape);
+            let _ = contained(|| line.end(&self.call, self.shape));
         }
     }
 
@@ -115,14 +127,17 @@ impl Subtransport {
         &self,
         act: impl FnOnce(&mut Line, &CallContext) -> Result<T, Failure>,
     ) -> io::Result<T> {
-        let mut line = self.line.lock().unwrap_or_else(PoisonError::into_inner);
-        match line.as_mut() {
-            Some(line) => act(line, &self.call),
-            None => Err(Failure::new(
-                FailureKind::Protocol,
-                "the exchange with the remote is over",
-            )),
-        }
+        let mut kept = self.line.lock().unwrap_or_else(PoisonError::into_inner);
+        // A panic drops the line, and with it the exchange.
+        contained(|| {
+            let mut line = kept.take().ok_or_else(|| {
+                let text = "the exchange with the remote is over";
+                Failure::new(FailureKind::Protocol, text)
+            })?;
+            let result = act(&mut line, &self.call);
+            *kept = Some(line);
+            result
+        })
         .map_err(|failure| io::Error::other(self.broken(failure)))
     }
 }
@@ -142,11 +157,13 @@ impl SmartSubtransport for Subtransport {
             Action::ReceivePack => Service::ReceivePack,
         };
         let address = parse(url, Platform::native());
-        let exchange = self
-            .connector
-            .open(&self.call, &address, service, &self.choice)
-            .map_err(|failure| git2::Error::from_str(self.broken(failure)))?;
-        self.attempt.reached(&exchange.report());
+        let exchange = contained(|| {
+            let connector = &self.connector;
+            let exchange = connector.open(&self.call, &address, service, &self.choice)?;
+            self.attempt.reached(&exchange.report());
+            Ok(exchange)
+        })
+        .map_err(|failure| git2::Error::from_str(self.broken(failure)))?;
         *self.line.lock().unwrap_or_else(PoisonError::into_inner) = Some(Line {
             exchange,
             last: Last::Listed,

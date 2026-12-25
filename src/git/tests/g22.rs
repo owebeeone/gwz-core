@@ -101,6 +101,70 @@ fn every_call_goes_through_the_connector_and_opens_what_it_needs() {
     }
 }
 
+#[test]
+fn a_connector_that_panics_fails_only_its_own_call() {
+    for host in HOSTS {
+        let temp = TempDir::new("panics");
+        let source = repositories(&temp, 1);
+        let folder = temp.path().join("served");
+        let url = format!("{host}r.git");
+        let backend = Git2Backend::new();
+        backend.add_remote(&source, "origin", &url).unwrap();
+        for fault in ["open", "read", "write", "finish"] {
+            let served = Served::with_fault(&folder, fault);
+            let backend = through(Arc::clone(&served));
+            let clone = backend.clone_repo(&call(), &url, &temp.path().join(fault));
+            let refspec = format!("refs/heads/main:refs/heads/{fault}");
+            let push = backend.push(&call(), &source, "origin", &refspec);
+            for result in [clone.map(drop), push.map(drop)] {
+                // What the server had done by the end stands.
+                let code = result.err().map(|error| error.code);
+                let expected = (fault != "finish").then_some(ErrorCode::RemoteProtocolError);
+                assert_eq!(code, expected, "{url} {fault}");
+            }
+            assert_eq!(served.live.load(Ordering::SeqCst), 0, "{url} {fault}");
+            // Nothing is left for the next call on this thread.
+            through(Served::new(&folder))
+                .ls_remote(&call(), &source, "origin")
+                .unwrap();
+        }
+    }
+}
+
+/// libgit2 then reads no more of it, and the exchange ends with the rest unread.
+#[test]
+fn a_damaged_pack_fails_the_call_and_ends_its_exchange() {
+    for host in HOSTS {
+        let temp = TempDir::new("damaged");
+        let source = repositories(&temp, 1);
+        let folder = temp.path().join("served");
+        let url = format!("{host}r.git");
+        let backend = through(Served::new(&folder));
+        backend.add_remote(&source, "origin", &url).unwrap();
+        // Too much for one read, and too mixed to be packed small.
+        let mut seed = 1u32;
+        let text: String = std::iter::repeat_with(|| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            format!("{seed:x}\n")
+        })
+        .take(50_000)
+        .collect();
+        let head = backend.head(&source).unwrap().commit.unwrap();
+        let parents = [head.parse().unwrap()];
+        commit_file(&source, "file", &text, "large", &parents).unwrap();
+        let refspec = "refs/heads/main:refs/heads/main";
+        backend.push(&call(), &source, "origin", refspec).unwrap();
+        let served = Served::with_fault(&folder, "damage");
+        let backend = through(Arc::clone(&served));
+        let clone = backend.clone_repo(&call(), &url, &temp.path().join("clone"));
+        assert_eq!(clone.unwrap_err().code, ErrorCode::GitCommandFailed);
+        assert_eq!(served.live.load(Ordering::SeqCst), 0);
+        // The list ended well; in a conversation it is one with the pack.
+        let finished = served.finished.load(Ordering::SeqCst);
+        assert_eq!(finished, usize::from(host == HOSTS[1]), "{url}");
+    }
+}
+
 /// More commits on both sides than libgit2 names in one round.
 #[test]
 fn a_fetch_of_several_rounds_finds_what_both_sides_have() {
