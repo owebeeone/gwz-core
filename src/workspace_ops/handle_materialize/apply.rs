@@ -1,15 +1,17 @@
 use std::path::Path;
 
 use crate::artifact::{self, ManifestArtifact, ManifestMember, ResolvedMemberArtifact};
-use crate::git::{GitBackend, git_host};
+use crate::git::{CallContext, GitBackend, RemoteGit, check, git_host};
 use crate::model::{ErrorCode, ModelError, ModelResult};
 use crate::operation::{EventEmitter, par_map_per_host, resolve_jobs, resolve_per_host};
 
 use super::super::*;
 use super::materialize::MaterializeApplyOptions;
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn apply_materialize_plans<B>(
     backend: &B,
+    call: &CallContext,
     root: &Path,
     manifest: &ManifestArtifact,
     plans: Vec<MaterializePlan>,
@@ -18,7 +20,7 @@ pub(super) fn apply_materialize_plans<B>(
     emitter: &EventEmitter<'_>,
 ) -> ModelResult<crate::MaterializeResponse>
 where
-    B: GitBackend + Sync,
+    B: GitBackend + RemoteGit + Sync,
 {
     let MaterializeApplyOptions {
         rewrite_lock,
@@ -40,6 +42,7 @@ where
             Err(error) => return Err(ModelError::new(ErrorCode::IoError, error.to_string())),
         }
     }
+    let members: Vec<_> = plans.iter().map(|plan| plan.member_id.clone()).collect();
     let outcomes = par_map_per_host(
         plans,
         resolve_jobs(policy.and_then(|policy| policy.concurrency)),
@@ -52,6 +55,7 @@ where
                 .iter()
                 .find(|member| member.id == plan.member_id)
                 .ok_or_else(|| ModelError::new(ErrorCode::MemberNotFound, "member not found"))?;
+            check(call)?;
             let quiet_clone = skip_private_access && member.private && plan.clone_url.is_some();
             if !quiet_clone {
                 emitter.member_started(&plan.member_id, &plan.state.path);
@@ -60,7 +64,7 @@ where
                 let remote = materialize_clone_remote(manifest, &plan.member_id)?;
                 let existed_before = !fresh_clone_paths.contains(&member_root);
                 let clone =
-                    backend.clone_repo_named(url, &member_root, &remote.name, &|progress| {
+                    backend.clone_repo_named(call, url, &member_root, &remote.name, &|progress| {
                         if !quiet_clone {
                             emitter.member_progress(&plan.member_id, &plan.state.path, progress);
                         }
@@ -162,13 +166,23 @@ where
     let mut responses = Vec::with_capacity(outcomes.len());
     let mut observed_states: Vec<(String, ResolvedMemberArtifact)> = Vec::new();
     let mut first_error = None;
-    for outcome in outcomes {
+    // A cancel is no failure of the batch: what is in place stays, and the lock
+    // records it.
+    let cancelled = check(call).is_err();
+    for (member_id, outcome) in members.iter().zip(outcomes) {
         match outcome {
             Ok(Some((member_id, observed, response))) => {
                 observed_states.push((member_id, observed));
                 responses.push(response);
             }
             Ok(None) => {}
+            Err(error) if cancelled => {
+                let member = manifest
+                    .members
+                    .iter()
+                    .find(|member| &member.id == member_id);
+                responses.extend(member.map(|member| cancelled_member(member, error)));
+            }
             Err(error) => {
                 if first_error.is_none() {
                     first_error = Some(error);
@@ -187,6 +201,13 @@ where
         return Err(error);
     }
 
+    let aggregate = materialize_aggregate(&responses);
+    if aggregate == crate::AggregateStatus::Failed {
+        return Ok(crate::MaterializeResponse {
+            response: response_envelope(context, aggregate, responses),
+        });
+    }
+
     if rewrite_lock {
         // F1: write the lock from the observed post-mutation state, not the plan.
         let mut lock = read_lock_or_empty(root, &manifest.workspace.id)?;
@@ -202,8 +223,33 @@ where
     sync_workspace_boundary(backend, root, manifest, &lock)?;
 
     Ok(crate::MaterializeResponse {
-        response: response_envelope(context, crate::AggregateStatus::Ok, responses),
+        response: response_envelope(context, aggregate, responses),
     })
+}
+
+/// The row of a member that a cancel kept back.
+pub(super) fn cancelled_member(
+    member: &ManifestMember,
+    error: ModelError,
+) -> crate::MemberResponse {
+    push_member_error(
+        member,
+        crate::SourceKind::Git,
+        error,
+        crate::MemberStatus::Failed,
+    )
+}
+
+/// `Ok` unless a cancel kept some members back.
+pub(crate) fn materialize_aggregate(responses: &[crate::MemberResponse]) -> crate::AggregateStatus {
+    let failed = |row: &crate::MemberResponse| row.status == crate::MemberStatus::Failed;
+    if !responses.iter().any(failed) {
+        crate::AggregateStatus::Ok
+    } else if responses.iter().all(failed) {
+        crate::AggregateStatus::Failed
+    } else {
+        crate::AggregateStatus::Partial
+    }
 }
 
 pub(crate) fn materialized_response(

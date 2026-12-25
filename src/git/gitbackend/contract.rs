@@ -150,16 +150,6 @@ pub trait GitRepository {
     ) -> ModelResult<()> {
         Ok(())
     }
-    /// Inspect a committed file using temporary native storage, without creating
-    /// the caller's destination checkout or persisting a remote in it.
-    fn read_remote_file(
-        &self,
-        _url: &str,
-        _remote: &str,
-        _relative_path: &str,
-    ) -> ModelResult<Option<Vec<u8>>> {
-        unsupported_backend("read_remote_file")
-    }
 
     /// Read lossless index facts and the actual index path without retaining a native handle.
     fn repository_index(&self, _path: &Path) -> ModelResult<GitIndexSnapshot> {
@@ -218,46 +208,6 @@ pub trait GitRepository {
         unsupported_backend("commit_matches_prepared_merge")
     }
     fn create_repo(&self, path: &Path) -> ModelResult<GitCreateResult>;
-    fn clone_repo(&self, url: &str, path: &Path) -> ModelResult<GitCloneResult>;
-    /// Clone, forwarding libgit2 transfer progress to `progress`. The default
-    /// ignores progress; backends that support it override this.
-    fn clone_repo_with_progress(
-        &self,
-        url: &str,
-        path: &Path,
-        _progress: &dyn Fn(crate::GitTransferProgress),
-    ) -> ModelResult<GitCloneResult> {
-        self.clone_repo(url, path)
-    }
-    /// Clone using the source's declared fetch remote, including its identity.
-    fn clone_repo_named(
-        &self,
-        url: &str,
-        path: &Path,
-        remote: &str,
-        progress: &dyn Fn(crate::GitTransferProgress),
-    ) -> ModelResult<GitCloneResult> {
-        if remote != "origin" {
-            return unsupported_backend("clone_repo_named");
-        }
-        self.clone_repo_with_progress(url, path, progress)
-    }
-    fn fetch(&self, path: &Path, remote: &str) -> ModelResult<GitFetchResult>;
-    /// List the refs a remote advertises WITHOUT fetching objects (porcelain
-    /// `git ls-remote`): connect, read the advertised refs, disconnect. Non-mutating
-    /// — used to plan a selection before any fetch (Q1).
-    fn ls_remote(&self, path: &Path, remote: &str) -> ModelResult<Vec<GitRemoteRef>>;
-    /// Read advertised refs from an exact URL without persisting a remote or
-    /// fetching objects. Used to prove committed-lock publication dependencies.
-    fn ls_remote_url(
-        &self,
-        _path: &Path,
-        _url: &str,
-        _remote_name: &str,
-        _identity_repo: Option<&Path>,
-    ) -> ModelResult<Vec<GitRemoteRef>> {
-        unsupported_backend("ls_remote_url")
-    }
     fn fast_forward(
         &self,
         path: &Path,
@@ -831,24 +781,6 @@ pub trait GitRepository {
     fn head(&self, path: &Path) -> ModelResult<GitHeadState>;
     fn remotes(&self, path: &Path) -> ModelResult<Vec<GitRemote>>;
     fn add_remote(&self, path: &Path, name: &str, url: &str) -> ModelResult<GitRemoteResult>;
-    fn push(&self, path: &Path, remote: &str, refspec: &str) -> ModelResult<GitPushResult>;
-    fn prepare_push(
-        &self,
-        _path: &Path,
-        _remote: &str,
-        _refspec: &str,
-    ) -> ModelResult<GitPreparedPush> {
-        Err(ModelError::new(
-            ErrorCode::UnsupportedOperation,
-            "captured publication is not implemented by this GitBackend",
-        ))
-    }
-    fn push_prepared(&self, _path: &Path, _plan: &GitPreparedPush) -> ModelResult<GitPushResult> {
-        Err(ModelError::new(
-            ErrorCode::UnsupportedOperation,
-            "captured publication is not implemented by this GitBackend",
-        ))
-    }
     /// The object `destination` (`refs/heads/<branch>`) had on `remote`'s
     /// repository when this repository last recorded it, in the
     /// remote-tracking ref that fetches, and pushes through the named remote,
@@ -1040,9 +972,6 @@ pub trait GitRepository {
     fn tag_list(&self, path: &Path) -> ModelResult<Vec<String>>;
     /// Delete tag `name`. Self-verifies it no longer exists before returning.
     fn tag_delete(&self, path: &Path, name: &str) -> ModelResult<()>;
-
-    /// Fetch tags from a remote into local refs (force-updating local copies).
-    fn tag_fetch(&self, path: &Path, remote: &str) -> ModelResult<GitFetchResult>;
 }
 
 fn unsupported_backend<T>(method: &str) -> ModelResult<T> {

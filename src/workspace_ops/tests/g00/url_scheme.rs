@@ -6,6 +6,7 @@ use super::private_members::RefusingServer;
 use super::*;
 use crate::git::UrlScheme;
 use crate::model::ModelResult;
+use crate::test_backend::call;
 use crate::workspace_ops::url_scheme_state::{
     EffectiveUrlScheme, URL_SCHEME_STATE_PATH, UrlSchemeSource, append_url_scheme_hint,
     resolve_root_url, url_scheme_refusal_error,
@@ -39,7 +40,14 @@ fn materialize_with(
 ) -> ModelResult<crate::MaterializeResponse> {
     let mut request = materialize_lock_request(false);
     request.meta = meta;
-    handle_materialize(&Git2Backend::new(), root, request, "materialize", &NullSink)
+    handle_materialize(
+        &Git2Backend::without_credential_helpers(),
+        &call(),
+        root,
+        request,
+        "materialize",
+        &NullSink,
+    )
 }
 
 #[test]
@@ -54,7 +62,7 @@ fn preflight_derives_known_host_clone_url() {
         source: UrlSchemeSource::Request,
     };
     let plans = materialize_preflight(
-        &Git2Backend::new(),
+        &Git2Backend::without_credential_helpers(),
         temp.path(),
         &manifest,
         &lock,
@@ -104,7 +112,7 @@ fn preflight_refuses_an_underivable_known_host_url_before_any_clone() {
 #[test]
 fn materialize_under_https_passes_an_unknown_host_through_and_records_the_preference() {
     let temp = TempDir::new("url-scheme-passthrough");
-    let backend = Git2Backend::new();
+    let backend = Git2Backend::without_credential_helpers();
     handle_create_workspace(create_workspace_request(temp.path()), "create").unwrap();
     let remote = RemoteFixture::new("url-scheme-passthrough-source");
     let commit = remote.commit_and_push("README.md", "hello", "initial", &backend);
@@ -166,7 +174,7 @@ fn materialize_under_https_passes_an_unknown_host_through_and_records_the_prefer
 #[test]
 fn an_unreadable_preference_file_is_refused_and_manifest_clears_it() {
     let temp = TempDir::new("url-scheme-unreadable");
-    let backend = Git2Backend::new();
+    let backend = Git2Backend::without_credential_helpers();
     handle_create_workspace(create_workspace_request(temp.path()), "create").unwrap();
     let remote = RemoteFixture::new("url-scheme-unreadable-source");
     let commit = remote.commit_and_push("README.md", "hello", "initial", &backend);
@@ -200,7 +208,7 @@ fn an_unreadable_preference_file_is_refused_and_manifest_clears_it() {
 #[test]
 fn clone_without_a_request_reports_the_manifest_scheme_and_records_nothing() {
     let temp = TempDir::new("url-scheme-clone-default");
-    let backend = Git2Backend::new();
+    let backend = Git2Backend::without_credential_helpers();
     let source = temp.path().join("source");
     fs::create_dir_all(&source).unwrap();
     handle_create_workspace(create_workspace_request(&source), "create").unwrap();
@@ -211,6 +219,7 @@ fn clone_without_a_request_reports_the_manifest_scheme_and_records_nothing() {
     let target = temp.path().join("target");
     let response = handle_clone_workspace(
         &backend,
+        &call(),
         request_meta(),
         source.to_str().unwrap(),
         target.to_str().unwrap(),
@@ -239,7 +248,7 @@ fn clone_without_a_request_reports_the_manifest_scheme_and_records_nothing() {
 #[test]
 fn clone_under_https_keeps_a_private_refusal_quiet_and_records_the_preference() {
     let temp = TempDir::new("url-scheme-clone-private");
-    let backend = Git2Backend::new();
+    let backend = Git2Backend::without_credential_helpers();
     let source = temp.path().join("source");
     fs::create_dir_all(&source).unwrap();
     handle_create_workspace(create_workspace_request(&source), "create").unwrap();
@@ -262,6 +271,7 @@ fn clone_under_https_keeps_a_private_refusal_quiet_and_records_the_preference() 
     let events = CollectingSink::default();
     let response = handle_clone_workspace(
         &backend,
+        &call(),
         https_request(),
         source.to_str().unwrap(),
         target.to_str().unwrap(),
@@ -307,7 +317,8 @@ fn a_remote_identity_override_conflicts_with_https_before_any_network() {
         url_scheme: Some(crate::UrlScheme::Https),
     });
     let error = handle_materialize(
-        &Git2Backend::new(),
+        &Git2Backend::without_credential_helpers(),
+        &call(),
         temp.path(),
         request,
         "materialize",
@@ -420,7 +431,7 @@ fn a_refusal_error_carries_member_context() {
 #[test]
 fn repo_sync_keeps_a_manifest_url_that_differs_only_by_scheme_unless_forced() {
     let temp = TempDir::new("url-scheme-sync");
-    let backend = Git2Backend::new();
+    let backend = Git2Backend::without_credential_helpers();
     handle_create_workspace(create_workspace_request(temp.path()), "create").unwrap();
     handle_create_repo(
         &backend,

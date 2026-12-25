@@ -4,6 +4,8 @@
 //! Step 2.1 adds the read-URL cases of the plan's §3.2 and §3.3, step 3.3 the
 //! check-once cases of §3.5 rule 1, and step 3.5 the contact cases of rules 2
 //! and 3 (`contact_changed`).
+use crate::git::RemoteGit;
+use crate::test_backend::call;
 use std::path::{Path, PathBuf};
 
 use crate::git::{GitBackend, GitPreparedPush, UrlScheme};
@@ -61,11 +63,17 @@ fn tracking_backend_serves_configured_publication_state_and_records_calls() {
     assert!(backend.is_repository(app).unwrap());
     assert!(backend.is_ancestor(app, APP_HEAD, APP_BASE).unwrap());
     assert_eq!(
-        backend.prepare_push(app, "origin", branch).unwrap().url,
+        backend
+            .prepare_push(&call(), app, "origin", branch)
+            .unwrap()
+            .url,
         "ssh://app.invalid/repo.git"
     );
     assert_eq!(
-        backend.ls_remote_url(app, APP_SSH, "origin", None).unwrap()[0].target,
+        backend
+            .ls_remote_url(&call(), app, APP_SSH, "origin", None)
+            .unwrap()[0]
+            .target,
         TEST_COMMIT
     );
     assert_eq!(
@@ -101,7 +109,9 @@ fn tracking_backend_serves_configured_publication_state_and_records_calls() {
         backend.fetch_refspecs(app, "origin"),
         Some(vec!["+refs/heads/*:refs/remotes/origin/*".to_owned()])
     );
-    let plan = backend.prepare_push(app, "origin", branch).unwrap();
+    let plan = backend
+        .prepare_push(&call(), app, "origin", branch)
+        .unwrap();
     assert_eq!(plan.url, APP_SSH, "the push destination wins over the URL");
     assert_eq!(plan.refspecs, vec![format!("{APP_HEAD}:{MAIN}")]);
 
@@ -111,7 +121,7 @@ fn tracking_backend_serves_configured_publication_state_and_records_calls() {
     for answer in [Ok(false), Err("shallow history")] {
         backend.set_ancestry(APP_BASE, APP_HEAD, answer);
         assert_eq!(
-            backend.push_prepared(app, &plan).unwrap_err().code,
+            backend.push_prepared(&call(), app, &plan).unwrap_err().code,
             ErrorCode::RemoteRejected
         );
     }
@@ -130,18 +140,18 @@ fn tracking_backend_serves_configured_publication_state_and_records_calls() {
         refspecs: vec![format!("+{APP_HEAD}:{MAIN}")],
         ..plan
     };
-    backend.push_prepared(app, &forced).unwrap();
+    backend.push_prepared(&call(), app, &forced).unwrap();
     assert_eq!(
         backend
-            .ls_remote_url(app, APP_HTTPS, "origin", Some(app))
+            .ls_remote_url(&call(), app, APP_HTTPS, "origin", Some(app))
             .unwrap()[0]
             .target,
         APP_HEAD
     );
     let deletion = backend
-        .prepare_push(app, "origin", &format!(":{MAIN}"))
+        .prepare_push(&call(), app, "origin", &format!(":{MAIN}"))
         .unwrap();
-    backend.push_prepared(app, &deletion).unwrap();
+    backend.push_prepared(&call(), app, &deletion).unwrap();
     assert_eq!(backend.advertised_ref(APP_SSH, MAIN), None);
 
     backend.set_materialized(app, false);
@@ -164,7 +174,7 @@ fn tracking_backend_counts_overlapping_advertisement_reads() {
             let backend = &backend;
             scope.spawn(move || {
                 backend
-                    .ls_remote_url(Path::new("/ws"), url, "origin", None)
+                    .ls_remote_url(&call(), Path::new("/ws"), url, "origin", None)
                     .unwrap()
             });
         }
@@ -1121,6 +1131,7 @@ impl PublicationFixture {
         handle_push_with_events_in(
             &services,
             &self.backend,
+            &call(),
             &self.root,
             request,
             "op_push",

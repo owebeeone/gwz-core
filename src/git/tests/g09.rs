@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_backend::{CloneRepo as _, call};
 
 // GWZTagPlan Phase 1: local git-tag primitives — create (lightweight / annotated), list, delete.
 
@@ -99,22 +100,29 @@ fn tag_fetch_brings_remote_tags_local() {
         .add_remote(&repo_a, "origin", bare.to_str().unwrap())
         .unwrap();
     backend
-        .push(&repo_a, "origin", "refs/heads/main:refs/heads/main")
+        .push(
+            &call(),
+            &repo_a,
+            "origin",
+            "refs/heads/main:refs/heads/main",
+        )
         .unwrap();
 
     // Repo B clones before the tag exists, so it has no tags yet.
     let repo_b = temp.path().join("b");
-    backend.clone_repo(bare.to_str().unwrap(), &repo_b).unwrap();
+    backend
+        .clone_repo(&call(), bare.to_str().unwrap(), &repo_b)
+        .unwrap();
     assert!(backend.tag_list(&repo_b).unwrap().is_empty());
 
     // Repo A creates a tag and pushes it (push reused for tags).
     backend.tag_create(&repo_a, "v1", None, false).unwrap();
     backend
-        .push(&repo_a, "origin", "refs/tags/v1:refs/tags/v1")
+        .push(&call(), &repo_a, "origin", "refs/tags/v1:refs/tags/v1")
         .unwrap();
 
     // Repo B fetches it.
-    backend.tag_fetch(&repo_b, "origin").unwrap();
+    backend.tag_fetch(&call(), &repo_b, "origin").unwrap();
     assert!(
         backend
             .tag_list(&repo_b)

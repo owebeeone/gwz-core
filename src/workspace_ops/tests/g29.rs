@@ -4,6 +4,8 @@
 //! these results kept their failures on the member entries alone, so a caller
 //! that read `errors` to decide success saw none.
 
+use crate::git::RemoteGit;
+use crate::test_backend::{CloneRepo as _, call};
 use std::path::Path;
 
 use crate::MemberStatus::{Failed, Noop, Rejected, Skipped};
@@ -33,7 +35,7 @@ fn row_errors(envelope: &crate::ResponseEnvelope, member_ids: &[&str]) -> Vec<cr
 fn clone_member(backend: &Git2Backend, root: &Path, fixture: &RemoteFixture, path: &str) -> String {
     let head = fixture.commit_and_push("README.md", "one", "initial", backend);
     backend
-        .clone_repo(fixture.remote_url(), &root.join(path))
+        .clone_repo(&call(), fixture.remote_url(), &root.join(path))
         .unwrap();
     head
 }
@@ -91,7 +93,7 @@ fn fetch(
     meta: crate::RequestMeta,
 ) -> crate::ResponseEnvelope {
     let request = crate::FetchRequest { meta };
-    handle_fetch(backend, temp.path(), request, "op_fetch")
+    handle_fetch(backend, &call(), temp.path(), request, "op_fetch")
         .unwrap()
         .response
 }
@@ -196,7 +198,7 @@ fn a_partial_push_lists_the_failed_member_and_the_refused_root_in_errors() {
     set_identity(temp.path());
     commit_file(temp.path(), "root.txt", "before", "before", &[]).unwrap();
     let main = "refs/heads/main:refs/heads/main";
-    backend.push(temp.path(), "origin", main).unwrap();
+    backend.push(&call(), temp.path(), "origin", main).unwrap();
 
     let [app, lib] = ["app", "lib"].map(|name| RemoteFixture::new(&format!("partial-push-{name}")));
     let mut locked = Vec::new();
@@ -228,7 +230,7 @@ fn a_partial_push_lists_the_failed_member_and_the_refused_root_in_errors() {
         remote_check: None,
     };
 
-    let response = handle_push(&backend, temp.path(), request, "op_push")
+    let response = handle_push(&backend, &call(), temp.path(), request, "op_push")
         .unwrap()
         .response;
 
@@ -264,7 +266,7 @@ fn push_to_nope(
         refspec: None,
         remote_check: None,
     };
-    handle_push(backend, temp.path(), request, "op_push")
+    handle_push(backend, &call(), temp.path(), request, "op_push")
         .unwrap()
         .response
 }

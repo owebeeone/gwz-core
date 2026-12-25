@@ -1,7 +1,9 @@
 use std::path::Path;
 
 use crate::artifact::{LockArtifact, ManifestArtifact, ManifestMember, ResolvedMemberArtifact};
-use crate::git::{GitBackend, GitPullUpdate, refuse_collisions};
+use crate::git::{
+    CallContext, GitBackend, GitPullUpdate, RemoteGit, check, listed, refuse_collisions,
+};
 use crate::model::{ErrorCode, ModelError, ModelResult};
 use crate::operation::{EventEmitter, par_map_per_host, resolve_jobs, resolve_per_host};
 
@@ -10,8 +12,10 @@ use super::member_preflight::{
     pull_fetch_remote_name, pull_head_member_preflight, pull_remote_host,
 };
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn pull_head_preflight<B>(
     backend: &B,
+    call: &CallContext,
     root: &Path,
     manifest: &ManifestArtifact,
     lock: &LockArtifact,
@@ -20,7 +24,7 @@ pub(crate) fn pull_head_preflight<B>(
     emitter: Option<&EventEmitter<'_>>,
 ) -> ModelResult<Vec<PullHeadPlan>>
 where
-    B: GitBackend + GitPullUpdate + Sync,
+    B: GitBackend + RemoteGit + GitPullUpdate + Sync,
 {
     let global = resolve_jobs(policy.and_then(|policy| policy.concurrency));
     let per_host = resolve_per_host(policy.and_then(|policy| policy.max_connections_per_host));
@@ -41,12 +45,12 @@ where
                 .find(|member| member.id == *member_id)
                 .and_then(|member| pull_remote_host(member, policy))
         },
-        |member_id| pull_validate_member(backend, root, manifest, lock, member_id, policy),
+        |member_id| pull_validate_member(backend, call, root, manifest, lock, member_id, policy),
     )
     .into_iter()
     .collect::<ModelResult<Vec<()>>>()?;
 
-    par_map_per_host(
+    let results = par_map_per_host(
         selected.to_vec(),
         global,
         per_host,
@@ -58,18 +62,38 @@ where
                 .and_then(|member| pull_remote_host(member, policy))
         },
         |member_id| {
-            pull_head_member_preflight(backend, root, manifest, lock, member_id, policy, emitter)
+            check(call)?;
+            pull_head_member_preflight(
+                backend, call, root, manifest, lock, member_id, policy, emitter,
+            )
         },
-    )
-    .into_iter()
-    .collect()
+    );
+    let cancelled = results
+        .iter()
+        .filter_map(|result| result.as_ref().err())
+        .find(|error| error.code == ErrorCode::Cancelled);
+    match cancelled {
+        Some(error) => {
+            let fetched: Vec<_> = results
+                .iter()
+                .flatten()
+                .map(|plan| plan.state.path.clone())
+                .collect();
+            Err(listed(error.clone(), FETCHED_ONLY, &fetched))
+        }
+        None => results.into_iter().collect(),
+    }
 }
+
+/// How a cancelled pull introduces the members it has fetched.
+pub(super) const FETCHED_ONLY: &str = "No repository was updated. Already fetched";
 
 /// Validate a member for pull WITHOUT fetching (Q1): confirm it is materialized, passes the
 /// dirty guard, and — via non-mutating `ls_remote` — that its remote is reachable and
 /// advertises the target branch. Local-only / no-fetch-remote members are valid no-ops.
 pub(crate) fn pull_validate_member<B>(
     backend: &B,
+    call: &CallContext,
     root: &Path,
     manifest: &ManifestArtifact,
     lock: &LockArtifact,
@@ -77,7 +101,7 @@ pub(crate) fn pull_validate_member<B>(
     policy: Option<&crate::OperationPolicy>,
 ) -> ModelResult<()>
 where
-    B: GitBackend,
+    B: GitBackend + RemoteGit,
 {
     let member = manifest
         .members
@@ -116,7 +140,7 @@ where
     let branch = pull_branch(member, state);
     let branch_ref = format!("refs/heads/{branch}");
     if !backend
-        .ls_remote(&member_root, &remote)?
+        .ls_remote(call, &member_root, &remote)?
         .iter()
         .any(|advertised| advertised.name == branch_ref)
     {

@@ -1,3 +1,5 @@
+use crate::git::RemoteGit;
+use crate::test_backend::{CloneRepo as _, call};
 use std::path::Path;
 
 use crate::artifact::read_lock;
@@ -93,6 +95,7 @@ fn force_push_unrelated_main(fixture: &RemoteFixture, backend: &Git2Backend) -> 
     let oid = create_orphan_ref(&fixture.source, "refs/heads/main", "unrelated remote\n");
     backend
         .push(
+            &call(),
             &fixture.source,
             "origin",
             "+refs/heads/main:refs/heads/main",
@@ -114,7 +117,14 @@ pub(crate) fn pull_head_returns_noop_for_local_only_member() {
     )
     .unwrap();
 
-    let response = handle_pull_head(&backend, temp.path(), pull_head_request(), "op_pull").unwrap();
+    let response = handle_pull_head(
+        &backend,
+        &call(),
+        temp.path(),
+        pull_head_request(),
+        "op_pull",
+    )
+    .unwrap();
 
     assert_eq!(
         response.response.meta.aggregate_status,
@@ -153,7 +163,7 @@ pub(crate) fn pull_head_noops_member_without_fetch_remote_and_continues() {
     fixture.commit_and_push("README.md", "one", "initial", &backend);
     let remote_path = temp.path().join("remote");
     backend
-        .clone_repo(fixture.remote_url(), &remote_path)
+        .clone_repo(&call(), fixture.remote_url(), &remote_path)
         .unwrap();
     handle_add_existing_repo(
         &backend,
@@ -169,7 +179,14 @@ pub(crate) fn pull_head_noops_member_without_fetch_remote_and_continues() {
     )
     .unwrap();
 
-    let response = handle_pull_head(&backend, temp.path(), pull_head_request(), "op_pull").unwrap();
+    let response = handle_pull_head(
+        &backend,
+        &call(),
+        temp.path(),
+        pull_head_request(),
+        "op_pull",
+    )
+    .unwrap();
 
     assert_eq!(response.response.members.len(), 2);
     let local = response
@@ -203,7 +220,11 @@ pub(crate) fn pull_head_fast_forwards_clean_member_and_rewrites_lock() {
     let fixture = RemoteFixture::new("pull-ff-source");
     let first = fixture.commit_and_push("README.md", "one", "initial", &backend);
     backend
-        .clone_repo(fixture.remote_url(), &temp.path().join("repos/app"))
+        .clone_repo(
+            &call(),
+            fixture.remote_url(),
+            &temp.path().join("repos/app"),
+        )
         .unwrap();
     let second = fixture.commit_and_push("README.md", "two", "second", &backend);
     write_pull_fixture(
@@ -211,7 +232,14 @@ pub(crate) fn pull_head_fast_forwards_clean_member_and_rewrites_lock() {
         vec![("mem_app", "repos/app", fixture.remote_url(), &first)],
     );
 
-    let response = handle_pull_head(&backend, temp.path(), pull_head_request(), "op_pull").unwrap();
+    let response = handle_pull_head(
+        &backend,
+        &call(),
+        temp.path(),
+        pull_head_request(),
+        "op_pull",
+    )
+    .unwrap();
 
     assert_eq!(
         response.response.meta.aggregate_status,
@@ -236,7 +264,7 @@ pub(crate) fn pull_head_merge_conflict_rejects_before_native_merge_state() {
     let a = fixture.commit_and_push("README.md", "base\n", "A", &backend);
     let repos_app = temp.path().join("repos/app");
     backend
-        .clone_repo(fixture.remote_url(), &repos_app)
+        .clone_repo(&call(), fixture.remote_url(), &repos_app)
         .unwrap();
     let a_oid = git2::Oid::from_str(&a).unwrap();
     let b = commit_file(&repos_app, "README.md", "local\n", "B", &[a_oid]).unwrap();
@@ -248,6 +276,7 @@ pub(crate) fn pull_head_merge_conflict_rejects_before_native_merge_state() {
 
     let error = handle_pull_head(
         &backend,
+        &call(),
         temp.path(),
         pull_head_request_with_sync(crate::SyncBehavior::Merge),
         "op_pull",
@@ -271,7 +300,7 @@ pub(crate) fn pull_head_merge_rejects_unrelated_history_without_mutation() {
     let local = fixture.commit_and_push("README.md", "local\n", "local", &backend);
     let repos_app = temp.path().join("repos/app");
     backend
-        .clone_repo(fixture.remote_url(), &repos_app)
+        .clone_repo(&call(), fixture.remote_url(), &repos_app)
         .unwrap();
     write_pull_fixture(
         temp.path(),
@@ -288,6 +317,7 @@ pub(crate) fn pull_head_merge_rejects_unrelated_history_without_mutation() {
 
     let error = handle_pull_head(
         &backend,
+        &call(),
         temp.path(),
         pull_head_request_with_sync(crate::SyncBehavior::Merge),
         "op_pull",
@@ -326,7 +356,7 @@ pub(crate) fn pull_head_reset_discards_local_divergence() {
     let a = fixture.commit_and_push("README.md", "base\n", "A", &backend);
     let repos_app = temp.path().join("repos/app");
     backend
-        .clone_repo(fixture.remote_url(), &repos_app)
+        .clone_repo(&call(), fixture.remote_url(), &repos_app)
         .unwrap();
     let a_oid = git2::Oid::from_str(&a).unwrap();
     let b = commit_file(&repos_app, "README.md", "local\n", "B", &[a_oid]).unwrap();
@@ -338,6 +368,7 @@ pub(crate) fn pull_head_reset_discards_local_divergence() {
 
     let response = handle_pull_head(
         &backend,
+        &call(),
         temp.path(),
         pull_head_request_with_sync(crate::SyncBehavior::Reset),
         "op_pull",
@@ -383,6 +414,7 @@ pub(crate) fn pull_head_fetches_selected_members_in_parallel() {
     let response = handle_pull_head_with_events_in(
         &services,
         &backend,
+        &call(),
         temp.path(),
         pull_head_request(),
         "op_pull",
@@ -425,6 +457,7 @@ pub(crate) fn push_runs_selected_members_in_parallel() {
     let response = handle_push_with_events_in(
         &services,
         &backend,
+        &call(),
         temp.path(),
         push_request(None, None),
         "op_push",

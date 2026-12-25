@@ -1,5 +1,7 @@
 //! gwz 1.0.19 hotfix, remediation round 1 rows: one per finding of the round-1 Code
 //! (C-Fn) and State (S-Fn) reviews, same fixture as the parent rows.
+use crate::git::RemoteGit;
+use crate::test_backend::{CloneRepo as _, call};
 use std::fs;
 use std::path::Path;
 
@@ -55,12 +57,16 @@ pub(super) fn push_root_commit(ws: &PullWorkspace, peer: &str, path: &str) -> St
     let backend = Git2Backend::new();
     let peer = ws._remotes.path().join(peer);
     backend
-        .clone_repo(ws._remotes.path().join("root.git").to_str().unwrap(), &peer)
+        .clone_repo(
+            &call(),
+            ws._remotes.path().join("root.git").to_str().unwrap(),
+            &peer,
+        )
         .unwrap();
     set_identity(&peer);
     let commit = commit_change(&peer, &[(path, "peer\n")], &[], "root peer commit");
     backend
-        .push(&peer, "origin", "refs/heads/main:refs/heads/main")
+        .push(&call(), &peer, "origin", "refs/heads/main:refs/heads/main")
         .unwrap();
     commit
 }
@@ -77,7 +83,12 @@ pub(super) fn typechange_workspace() -> PullWorkspace {
     ws.member_before = ws.member_after.clone();
     ws.member_after = commit_change(&source, &[("conf", "file\n")], &["conf"], "conf is a file");
     backend
-        .push(&source, "origin", "refs/heads/main:refs/heads/main")
+        .push(
+            &call(),
+            &source,
+            "origin",
+            "refs/heads/main:refs/heads/main",
+        )
         .unwrap();
     ws.root_before = ws.root_after.clone();
     ws.root_after = push_root_commit(&ws, "peer2", "root-two.txt");
@@ -177,7 +188,12 @@ fn row12b_root_merge_judges_collisions_against_the_merge_result() {
     let backend = Git2Backend::new();
     commit_change(&ws.root, &[("notes.txt", "tracked\n")], &[], "add notes");
     backend
-        .push(&ws.root, "origin", "refs/heads/main:refs/heads/main")
+        .push(
+            &call(),
+            &ws.root,
+            "origin",
+            "refs/heads/main:refs/heads/main",
+        )
         .unwrap();
     commit_change(&ws.root, &[], &["notes.txt"], "drop notes locally");
     push_root_commit(&ws, "peer3", "root-three.txt");
@@ -231,7 +247,7 @@ fn row14_stale_committed_marker_with_a_moving_root_pulls() {
     let ws = pull_workspace(&[("new.txt", "incoming\n")], &[]);
     let backend = Git2Backend::new();
     {
-        backend.fetch(&ws.root, "origin").unwrap();
+        backend.fetch(&call(), &ws.root, "origin").unwrap();
         let repo = git2::Repository::open(&ws.root).unwrap();
         let after = repo
             .find_object(git2::Oid::from_str(&ws.root_after).unwrap(), None)
@@ -249,7 +265,12 @@ fn row14_stale_committed_marker_with_a_moving_root_pulls() {
         "stale marker",
     );
     backend
-        .push(&ws.root, "origin", "refs/heads/main:refs/heads/main")
+        .push(
+            &call(),
+            &ws.root,
+            "origin",
+            "refs/heads/main:refs/heads/main",
+        )
         .unwrap();
     let remote = push_root_commit(&ws, "peer3", "root-three.txt");
     assert!(crate::artifact::inspect_conf_integrity(&ws.root).refuses());
@@ -320,6 +341,7 @@ fn row16_refused_and_dry_run_pulls_leave_every_index_unwritten() {
     let dry_run = || {
         handle_pull_head(
             &Git2Backend::new(),
+            &call(),
             &ws.root,
             pull_request(crate::SyncBehavior::FfOnly, true, true),
             "op_pull_dry",

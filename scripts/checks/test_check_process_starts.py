@@ -37,6 +37,7 @@ class ProcessStarts(unittest.TestCase):
             ('fn f() { std::process::Command::new("git"); }', 'std::process::Command'),
             ('#[cfg(windows)] fn f() { CreateProcessW(); }', 'CreateProcessW'),
             ('fn f() { unsafe { libc::fork() }; }', 'fork'),
+            ('fn f() { git2::Cred::credential_helper(c, u, None); }', 'credential_helper'),
             ('use std::process as p;', 'process as'),
             ('use std::{io, process as p};', 'process as'),
             ('use std::process::{self as p, exit};', 'process as'),

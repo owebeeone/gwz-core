@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::artifact::{self, ManifestArtifact};
-use crate::git::GitBackend;
+use crate::git::{CallContext, GitBackend, RemoteGit, hear};
 use crate::model::{ErrorCode, ModelError, ModelResult};
 use crate::operation::{EventEmitter, EventSink, OperationRequest};
 use crate::workspace::WORKSPACE_MANIFEST;
@@ -21,14 +21,16 @@ use super::materialize::{
 /// checking out their locked commits.
 pub fn handle_clone_workspace_request<B>(
     backend: &B,
+    call: &CallContext,
     start: &Path,
     request: crate::CloneWorkspaceRequest,
     operation_id: impl Into<String>,
     events: &dyn EventSink,
 ) -> ModelResult<crate::CloneWorkspaceResponse>
 where
-    B: GitBackend + Sync,
+    B: GitBackend + RemoteGit + Sync,
 {
+    let _heard = hear(call);
     let mut request = request;
     let start = invocation_start(start, &request.meta)?;
     request.url = resolve_invocation_git_source(&start, &request.url)?;
@@ -65,7 +67,7 @@ where
                 .is_some_and(|options| !options.remote_identities.is_empty())
         {
             let bytes = backend
-                .read_remote_file(&request.url, "origin", WORKSPACE_MANIFEST)?
+                .read_remote_file(call, &request.url, "origin", WORKSPACE_MANIFEST)?
                 .ok_or_else(|| {
                     ModelError::new(
                         ErrorCode::WorkspaceNotFound,
@@ -101,6 +103,7 @@ where
         emitter.operation_started();
         let response = clone_workspace_with_emitter(
             backend,
+            call,
             request,
             target_path,
             context,
@@ -121,8 +124,10 @@ where
         })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn clone_workspace_with_emitter<B>(
     backend: &B,
+    call: &CallContext,
     request: crate::CloneWorkspaceRequest,
     target_path: PathBuf,
     context: crate::operation::OperationContext,
@@ -131,14 +136,14 @@ fn clone_workspace_with_emitter<B>(
     root_resolution: &crate::git::UrlResolution,
 ) -> ModelResult<crate::CloneWorkspaceResponse>
 where
-    B: GitBackend + Sync,
+    B: GitBackend + RemoteGit + Sync,
 {
     let target_display = target_path.to_string_lossy().into_owned();
     // Emit the root repository clone as a member-like lifecycle so consumers can render
     // the full one-shot clone operation without a separate event schema.
     emitter.member_started("workspace_root", &target_display);
     backend
-        .clone_repo_with_progress(&request.url, &target_path, &|progress| {
+        .clone_repo_with_progress(call, &request.url, &target_path, &|progress| {
             emitter.member_progress("workspace_root", &target_display, progress)
         })
         .map_err(|error| ModelError {
@@ -184,6 +189,7 @@ where
     // Clone materializes the lock target: detached:false members land on their branch head.
     let mut response = apply_materialize_plans(
         backend,
+        call,
         &target_path,
         &manifest,
         plans,
@@ -206,6 +212,12 @@ where
             root_resolution.effective_url, root_resolution.manifest_url
         ));
     }
+    if response.response.meta.aggregate_status != crate::AggregateStatus::Ok {
+        response.response.meta.message = Some(format!(
+            "the clone is incomplete; run gwz materialize in {} to finish it",
+            target_path.display()
+        ));
+    }
     Ok(crate::CloneWorkspaceResponse {
         response: response.response,
     })
@@ -214,6 +226,7 @@ where
 /// Compatibility wrapper for the Rust CLI command path.
 pub fn handle_clone_workspace<B>(
     backend: &B,
+    call: &CallContext,
     meta: crate::RequestMeta,
     url: &str,
     target: &str,
@@ -221,7 +234,7 @@ pub fn handle_clone_workspace<B>(
     events: &dyn EventSink,
 ) -> ModelResult<crate::MaterializeResponse>
 where
-    B: GitBackend + Sync,
+    B: GitBackend + RemoteGit + Sync,
 {
     let target_path = Path::new(target);
     if !target_path.is_absolute() {
@@ -236,12 +249,23 @@ where
             "legacy clone target must have an absolute parent directory",
         )
     })?;
-    handle_clone_workspace_at(backend, start, meta, url, target, operation_id, events)
+    handle_clone_workspace_at(
+        backend,
+        call,
+        start,
+        meta,
+        url,
+        target,
+        operation_id,
+        events,
+    )
 }
 
 /// Clone wrapper for a driver that has captured an explicit caller directory.
+#[allow(clippy::too_many_arguments)]
 pub fn handle_clone_workspace_at<B>(
     backend: &B,
+    call: &CallContext,
     start: &Path,
     meta: crate::RequestMeta,
     url: &str,
@@ -250,10 +274,11 @@ pub fn handle_clone_workspace_at<B>(
     events: &dyn EventSink,
 ) -> ModelResult<crate::MaterializeResponse>
 where
-    B: GitBackend + Sync,
+    B: GitBackend + RemoteGit + Sync,
 {
     handle_clone_workspace_request(
         backend,
+        call,
         start,
         crate::CloneWorkspaceRequest {
             meta,

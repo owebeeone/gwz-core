@@ -3,6 +3,8 @@
 //! Every row runs a real root workspace with one member against two bare remotes
 //! whose new commits each add files: the root's records the member's new commit in
 //! the lock and adds `root-new.txt`. Real Git only (`Git2Backend`), local identity.
+use crate::git::RemoteGit;
+use crate::test_backend::{CloneRepo as _, call};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -98,13 +100,14 @@ fn pull_workspace_with(
         .add_remote(&root, "origin", root_remote.to_str().unwrap())
         .unwrap();
     backend
-        .push(&root, "origin", "refs/heads/main:refs/heads/main")
+        .push(&call(), &root, "origin", "refs/heads/main:refs/heads/main")
         .unwrap();
 
     set_identity(&member_fixture.source);
     let member_after = commit_paths(&member_fixture.source, member_files, &[], "member new");
     backend
         .push(
+            &call(),
             &member_fixture.source,
             "origin",
             "refs/heads/main:refs/heads/main",
@@ -113,7 +116,7 @@ fn pull_workspace_with(
 
     let peer = remotes.path().join("peer");
     backend
-        .clone_repo(root_remote.to_str().unwrap(), &peer)
+        .clone_repo(&call(), root_remote.to_str().unwrap(), &peer)
         .unwrap();
     set_identity(&peer);
     let mut lock = crate::artifact::read_lock(&peer).unwrap();
@@ -146,7 +149,7 @@ fn pull_workspace_with(
     .collect::<Vec<_>>();
     let root_after = commit_paths(&peer, &files, &metadata, "root new");
     backend
-        .push(&peer, "origin", "refs/heads/main:refs/heads/main")
+        .push(&call(), &peer, "origin", "refs/heads/main:refs/heads/main")
         .unwrap();
 
     PullWorkspace {
@@ -184,6 +187,7 @@ fn pull(
 ) -> Result<crate::PullHeadResponse, ModelError> {
     handle_pull_head(
         &Git2Backend::new(),
+        &call(),
         &ws.root,
         pull_request(sync, force, false),
         "op_pull",
@@ -647,6 +651,7 @@ fn row9_dry_run_reports_collisions_and_mutates_nothing() {
     let dry_run = |force: bool| {
         handle_pull_head(
             &backend,
+            &call(),
             &ws.root,
             pull_request(crate::SyncBehavior::FfOnly, force, true),
             "op_pull_dry",

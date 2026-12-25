@@ -1,15 +1,17 @@
 use std::path::Path;
 
 use crate::artifact::{LockArtifact, ManifestArtifact, ManifestMember};
-use crate::git::{GitBackend, GitPullUpdate, git_host};
+use crate::git::{CallContext, GitBackend, GitPullUpdate, RemoteGit, git_host};
 use crate::model::{ErrorCode, ModelError, ModelResult};
 use crate::operation::EventEmitter;
 
 use super::super::pull_head_plan::{PullHeadAction, PullHeadPlan, PullHeadSource};
 use super::member_validation::{pull_branch, pull_dirty_guard, refuse_update_collisions};
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn pull_head_member_preflight<B>(
     backend: &B,
+    call: &CallContext,
     root: &Path,
     manifest: &ManifestArtifact,
     lock: &LockArtifact,
@@ -18,7 +20,7 @@ pub(crate) fn pull_head_member_preflight<B>(
     emitter: Option<&EventEmitter<'_>>,
 ) -> ModelResult<PullHeadPlan>
 where
-    B: GitBackend + GitPullUpdate,
+    B: GitBackend + RemoteGit + GitPullUpdate,
 {
     let member = manifest
         .members
@@ -75,7 +77,7 @@ where
             action: PullHeadAction::SkipNoFetchRemote,
         });
     };
-    backend.fetch(&member_root, &remote)?;
+    backend.fetch(call, &member_root, &remote)?;
     let remote_ref = format!("refs/remotes/{remote}/{branch}");
     let remote_commit = backend
         .read_ref(&member_root, &remote_ref)?

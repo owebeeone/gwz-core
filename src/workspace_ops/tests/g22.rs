@@ -1,3 +1,4 @@
+use crate::test_backend::call;
 use std::collections::BTreeMap;
 
 use crate::artifact::{
@@ -20,6 +21,7 @@ fn repo_clone_member_registers_explicit_identity_in_existing_workspace() {
 
     let response = handle_clone_repo_member(
         &backend,
+        &call(),
         temp.path(),
         crate::CloneRepoMemberRequest {
             meta: request_meta(),
@@ -372,6 +374,7 @@ fn clone_source_reuse_mismatch_removes_fresh_checkout_and_artifacts() {
 
     let error = handle_clone_repo_member(
         &backend,
+        &call(),
         temp.path(),
         crate::CloneRepoMemberRequest {
             meta: request_meta(),
@@ -603,6 +606,7 @@ fn replacement_clone_at_detached_path_requires_and_uses_a_new_member_id() {
 
     let implicit_error = handle_clone_repo_member(
         &backend,
+        &call(),
         temp.path(),
         crate::CloneRepoMemberRequest {
             meta: request_meta(),
@@ -623,6 +627,7 @@ fn replacement_clone_at_detached_path_requires_and_uses_a_new_member_id() {
 
     handle_clone_repo_member(
         &backend,
+        &call(),
         temp.path(),
         crate::CloneRepoMemberRequest {
             meta: request_meta(),

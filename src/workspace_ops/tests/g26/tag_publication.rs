@@ -3,6 +3,7 @@
 //! through the read URLs step 2.1 selects. These tests pin which URLs are used,
 //! not how many reads are made, which step 3.3 changes.
 use super::*;
+use crate::test_backend::call;
 
 /// An https clone of a workspace whose manifest keeps SSH URLs: pushing a root
 /// tag uses each dependency's https member remote and reads nothing over SSH.
@@ -53,8 +54,15 @@ fn push_root_tag(fixture: &PublicationFixture, urls: [&str; 3]) -> Vec<RemoteCal
         ..Default::default()
     };
 
-    let response =
-        handle_tag_in(&world.context(), &fixture.backend, root, request, "op_tag").unwrap();
+    let response = handle_tag_in(
+        &world.context(),
+        &fixture.backend,
+        &call(),
+        root,
+        request,
+        "op_tag",
+    )
+    .unwrap();
 
     assert_eq!(
         response.response.meta.aggregate_status,

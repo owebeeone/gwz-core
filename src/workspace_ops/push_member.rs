@@ -1,7 +1,9 @@
 use std::path::Path;
 
 use crate::artifact::{self, ArtifactSourceKind, ManifestMember};
-use crate::git::{GitBackend, GitHeadState, MergeAuthorityBackend, git_host};
+use crate::git::{
+    CallContext, GitBackend, GitHeadState, MergeAuthorityBackend, RemoteGit, check, git_host, hear,
+};
 use crate::model::{ErrorCode, ModelError, ModelResult};
 use crate::operation::{
     EventEmitter, EventSink, NullSink, OpenMergeCommand, OperationRequest, par_map_per_host,
@@ -12,44 +14,56 @@ use super::*;
 
 pub fn handle_push<B>(
     backend: &B,
+    call: &CallContext,
     start: &Path,
     request: crate::PushRequest,
     operation_id: impl Into<String>,
 ) -> ModelResult<crate::PushResponse>
 where
-    B: GitBackend + MergeAuthorityBackend + Sync,
+    B: GitBackend + RemoteGit + MergeAuthorityBackend + Sync,
 {
-    handle_push_with_events(backend, start, request, operation_id, &NullSink)
+    handle_push_with_events(backend, call, start, request, operation_id, &NullSink)
 }
 
 pub fn handle_push_with_events<B>(
     backend: &B,
+    call: &CallContext,
     start: &Path,
     request: crate::PushRequest,
     operation_id: impl Into<String>,
     events: &dyn EventSink,
 ) -> ModelResult<crate::PushResponse>
 where
-    B: GitBackend + MergeAuthorityBackend + Sync,
+    B: GitBackend + RemoteGit + MergeAuthorityBackend + Sync,
 {
     let start = invocation_start(start, &request.meta)?;
     let scoped_backend = backend.with_transport(&start, request.meta.transport.as_ref())?;
     let backend = scoped_backend.as_ref().unwrap_or(backend);
     let services = crate::operation_context::OperationServices::for_merge(backend);
-    handle_push_with_events_in(&services, backend, &start, request, operation_id, events)
+    handle_push_with_events_in(
+        &services,
+        backend,
+        call,
+        &start,
+        request,
+        operation_id,
+        events,
+    )
 }
 
 pub(crate) fn handle_push_with_events_in<B>(
     services: &crate::operation_context::OperationServices,
     backend: &B,
+    call: &CallContext,
     start: &Path,
     request: crate::PushRequest,
     operation_id: impl Into<String>,
     events: &dyn EventSink,
 ) -> ModelResult<crate::PushResponse>
 where
-    B: GitBackend + Sync,
+    B: GitBackend + RemoteGit + Sync,
 {
+    let _heard = hear(call);
     let context = OperationRequest::Push(request.clone()).context(operation_id.into())?;
     let error_context = context.clone();
     let result: ModelResult<crate::PushResponse> = (|| {
@@ -195,7 +209,7 @@ where
             let captured = remote.and_then(|remote| {
                 let head = backend.head(&path)?;
                 let refspec = resolve_push_refspec(&head, planned_request)?;
-                backend.prepare_push(&path, &remote, &refspec)
+                backend.prepare_push(call, &path, &remote, &refspec)
             });
             match captured {
                 Ok(plan) => {
@@ -250,7 +264,7 @@ where
             .collect();
         let (mut read_preflight, failures) =
             super::publication::ReadPreflight::read_before_transfers(
-                backend, &root, &targets, jobs, per_host,
+                backend, call, &root, &targets, jobs, per_host,
             );
         let planned = preflight
             .iter_mut()
@@ -318,15 +332,20 @@ where
                     .ok_or_else(|| {
                         ModelError::new(ErrorCode::MemberNotFound, "member not found")
                     })?;
-                emitter.member_started(&member.id, &member.path);
                 let mut response = preflight
                     .iter()
                     .find(|row| row.member_id == member.id)
                     .expect("selected preflight row")
                     .clone();
-                if let Some(plan) = plans.get(&member.id) {
+                let plan = plans.get(&member.id);
+                if let Some(Err(error)) = plan.map(|_| check(call)) {
+                    finish_prepared_push(Err(error), &mut response);
+                    return Ok(response);
+                }
+                emitter.member_started(&member.id, &member.path);
+                if let Some(plan) = plan {
                     finish_prepared_push(
-                        backend.push_prepared(&root.join(&member.path), plan),
+                        backend.push_prepared(call, &root.join(&member.path), plan),
                         &mut response,
                     );
                 }
@@ -354,6 +373,8 @@ where
                     .find(|row| row.member_id == "@root")
                     .expect("root preflight row")
                     .clone()
+            } else if let Err(error) = check(call) {
+                push_root_error(error, crate::MemberStatus::Failed)
             } else if failed.is_empty() {
                 let published: std::collections::BTreeMap<_, _> = responses
                     .iter()
@@ -367,6 +388,7 @@ where
                     .collect();
                 match super::publication::checked_root_request_concurrently(
                     backend,
+                    call,
                     &root,
                     root_request.as_ref().expect("selected root was captured"),
                     &published,
@@ -382,7 +404,10 @@ where
                             .clone();
                         // A root already on origin is proven, and not pushed.
                         if let Some(plan) = plans.get("@root") {
-                            finish_prepared_push(backend.push_prepared(&root, plan), &mut response);
+                            finish_prepared_push(
+                                backend.push_prepared(call, &root, plan),
+                                &mut response,
+                            );
                         }
                         response
                     }

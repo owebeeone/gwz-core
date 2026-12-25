@@ -71,7 +71,7 @@ ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_INVENTORY = Path(__file__).with_name("local_clone_inventory.json")
 FIRST_PARTY_PREFIX = "gwz-"
 # Crates of the gwz-crates repository count as third-party edges here.
-NEIGHBOUR_CRATES = ("gwz-connect", "gwz-git-url", "gwz-process")
+NEIGHBOUR_CRATES = ("gwz-connect", "gwz-credentials", "gwz-git-url", "gwz-process")
 ROLES = ("contract", "pure", "implementation", "integration", "harness")
 CORE_LOCK = "Cargo.lock"
 

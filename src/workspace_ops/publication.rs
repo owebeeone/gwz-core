@@ -19,7 +19,7 @@ use std::collections::btree_map::Entry;
 use std::path::{Path, PathBuf};
 
 use crate::artifact::{self, ArtifactSourceKind, LockArtifact, ManifestArtifact};
-use crate::git::{GitBackend, GitPreparedPush, GitRemoteRef, git_host};
+use crate::git::{CallContext, GitBackend, GitPreparedPush, GitRemoteRef, RemoteGit, git_host};
 use crate::model::{ErrorCode, ModelError, ModelResult};
 use crate::operation::par_map_per_host;
 use crate::workspace::WORKSPACE_MANIFEST;
@@ -42,9 +42,10 @@ pub(super) struct ReadPreflight {
 impl ReadPreflight {
     /// A destination's advertisement, read only when this operation has not
     /// kept one for it yet.
-    pub(super) fn read<B: GitBackend>(
+    pub(super) fn read<B: GitBackend + RemoteGit>(
         &mut self,
         backend: &B,
+        call: &CallContext,
         path: &Path,
         url: &str,
         remote: &str,
@@ -58,7 +59,7 @@ impl ReadPreflight {
         let advertised = match self.kept.entry(key) {
             Entry::Occupied(entry) => entry.into_mut(),
             Entry::Vacant(entry) => {
-                entry.insert(backend.ls_remote_url(path, url, remote, identity_repo)?)
+                entry.insert(backend.ls_remote_url(call, path, url, remote, identity_repo)?)
             }
         };
         Ok(advertised.as_slice())
@@ -119,8 +120,9 @@ impl ReadPreflight {
     /// `jobs` reads at once, at most `per_host` to one host. Returns each
     /// target's failure: the first in the order that target needs its reads,
     /// the one reading in turn would report.
-    pub(super) fn read_before_transfers<B: GitBackend + Sync>(
+    pub(super) fn read_before_transfers<B: GitBackend + RemoteGit + Sync>(
         backend: &B,
+        call: &CallContext,
         root: &Path,
         targets: &[PreflightTarget<'_>],
         jobs: usize,
@@ -144,7 +146,7 @@ impl ReadPreflight {
             }
             needs.push(need);
         }
-        let results = round.run(backend, jobs, per_host);
+        let results = round.run(backend, call, jobs, per_host);
         // Every read is in; keep the advertisements in plan order.
         let mut reads = Self::default();
         let mut failures = Vec::with_capacity(results.len());
@@ -235,9 +237,10 @@ impl ReadRound {
     /// Run every planned read, `jobs` at once and at most `per_host` to the
     /// host its URL reaches, keyed as push transfers are. Returns only when
     /// every read is done, with the results in plan order.
-    fn run<B: GitBackend + Sync>(
+    fn run<B: GitBackend + RemoteGit + Sync>(
         &self,
         backend: &B,
+        call: &CallContext,
         jobs: usize,
         per_host: usize,
     ) -> Vec<ModelResult<Vec<GitRemoteRef>>> {
@@ -249,6 +252,7 @@ impl ReadRound {
             |read| git_host(&read.url),
             |read| {
                 backend.ls_remote_url(
+                    call,
                     &read.path,
                     &read.url,
                     &read.remote,
@@ -312,8 +316,9 @@ pub(super) fn freeze_root_request<B: GitBackend>(
 /// the operation makes a forced or deleting transfer. The reads run in turn,
 /// as tag publication proves its root; push runs them concurrently
 /// ([`checked_root_request_concurrently`]).
-pub(super) fn checked_root_request<B: GitBackend>(
+pub(super) fn checked_root_request<B: GitBackend + RemoteGit>(
     backend: &B,
+    call: &CallContext,
     root: &Path,
     request: &crate::PushRequest,
     published: &BTreeMap<String, GitPreparedPush>,
@@ -322,6 +327,7 @@ pub(super) fn checked_root_request<B: GitBackend>(
     let proof = RootProof::plan(backend, root, request, published, reads)?;
     proof.check(backend, PUBLISH_OR_FETCH, |_, dependency| {
         backend.ls_remote_url(
+            call,
             root,
             &dependency.read_url,
             &dependency.remote,
@@ -336,8 +342,10 @@ pub(super) fn checked_root_request<B: GitBackend>(
 /// transfers. The proof then decides in lock order, so it refuses with the
 /// failure reading in turn would meet first. A push under the default refuses
 /// with the remedies of §3.6.
-pub(super) fn checked_root_request_concurrently<B: GitBackend + Sync>(
+#[allow(clippy::too_many_arguments)]
+pub(super) fn checked_root_request_concurrently<B: GitBackend + RemoteGit + Sync>(
     backend: &B,
+    call: &CallContext,
     root: &Path,
     request: &crate::PushRequest,
     published: &BTreeMap<String, GitPreparedPush>,
@@ -352,7 +360,7 @@ pub(super) fn checked_root_request_concurrently<B: GitBackend + Sync>(
         .iter()
         .map(|dependency| round.plan_dependency(root, dependency))
         .collect();
-    let results = round.run(backend, jobs, per_host);
+    let results = round.run(backend, call, jobs, per_host);
     let remedy = if matches!(request.remote_check, Some(crate::RemoteCheck::Always)) {
         PUBLISH_OR_FETCH
     } else {
@@ -718,8 +726,9 @@ pub(super) fn validate_dependency_identity<B: GitBackend>(
 
 /// Advertise refs from the effective destination with the same identity owner.
 /// Read access is deliberately not presented as proof of push permission.
-pub(super) fn preflight_remote<B: GitBackend>(
+pub(super) fn preflight_remote<B: GitBackend + RemoteGit>(
     backend: &B,
+    call: &CallContext,
     path: &Path,
     name: &str,
     push: bool,
@@ -736,7 +745,7 @@ pub(super) fn preflight_remote<B: GitBackend>(
     }
     .ok_or_else(|| ModelError::new(ErrorCode::MissingRemote, "remote has no destination URL"))?;
     backend
-        .ls_remote_url(path, &url, name, Some(path))
+        .ls_remote_url(call, path, &url, name, Some(path))
         .map(|_| ())
 }
 
@@ -744,8 +753,9 @@ pub(super) fn preflight_remote<B: GitBackend>(
 /// which confirms read access; a destination already read is not read again.
 /// Tag publication preflights its root so. Push reads its dependencies in one
 /// round with its other destinations ([`ReadPreflight::read_before_transfers`]).
-pub(super) fn preflight_dependencies<B: GitBackend>(
+pub(super) fn preflight_dependencies<B: GitBackend + RemoteGit>(
     backend: &B,
+    call: &CallContext,
     root: &Path,
     request: &crate::PushRequest,
 ) -> ModelResult<()> {
@@ -753,6 +763,7 @@ pub(super) fn preflight_dependencies<B: GitBackend>(
     for dependency in root_dependencies(backend, root, request)? {
         reads.read(
             backend,
+            call,
             root,
             &dependency.read_url,
             &dependency.remote,

@@ -1,3 +1,5 @@
+use crate::git::RemoteGit;
+use crate::test_backend::{CloneRepo as _, call};
 use std::fs;
 
 use crate::git::{Git2Backend, GitBackend};
@@ -14,7 +16,9 @@ fn conflicting_pull_fixture(
     let fixture = RemoteFixture::new(name);
     let base = fixture.commit_and_push("README.md", "base\n", "base", backend);
     let member = temp.path().join("repos/app");
-    backend.clone_repo(fixture.remote_url(), &member).unwrap();
+    backend
+        .clone_repo(&call(), fixture.remote_url(), &member)
+        .unwrap();
     let local = commit_file(
         &member,
         "README.md",
@@ -61,8 +65,14 @@ fn merge_pull_predicts_conflict_and_rejects_before_local_mutation() {
         conflicting_pull_fixture(&temp, &backend, "pull-predict-conflict-source");
     let member = temp.path().join("repos/app");
 
-    let error =
-        handle_pull_head(&backend, temp.path(), merge_pull_request(false), "op_pull").unwrap_err();
+    let error = handle_pull_head(
+        &backend,
+        &call(),
+        temp.path(),
+        merge_pull_request(false),
+        "op_pull",
+    )
+    .unwrap_err();
 
     assert_eq!(error.code, ErrorCode::MergeValidationFailed);
     assert_eq!(error.member_id.as_deref(), Some("mem_app"));
@@ -89,8 +99,14 @@ fn partial_merge_pull_skips_predicted_conflict_without_native_merge_state() {
         conflicting_pull_fixture(&temp, &backend, "pull-predict-partial-source");
     let member = temp.path().join("repos/app");
 
-    let response =
-        handle_pull_head(&backend, temp.path(), merge_pull_request(true), "op_pull").unwrap();
+    let response = handle_pull_head(
+        &backend,
+        &call(),
+        temp.path(),
+        merge_pull_request(true),
+        "op_pull",
+    )
+    .unwrap();
 
     let row = response.response.members.single();
     assert_eq!(
@@ -155,10 +171,17 @@ fn default_merge_pull_does_not_fast_forward_root_before_member_prediction_reject
         .add_remote(temp.path(), "origin", bare.to_str().unwrap())
         .unwrap();
     backend
-        .push(temp.path(), "origin", "refs/heads/main:refs/heads/main")
+        .push(
+            &call(),
+            temp.path(),
+            "origin",
+            "refs/heads/main:refs/heads/main",
+        )
         .unwrap();
     let peer = root_remote.path().join("peer");
-    backend.clone_repo(bare.to_str().unwrap(), &peer).unwrap();
+    backend
+        .clone_repo(&call(), bare.to_str().unwrap(), &peer)
+        .unwrap();
     let peer_parent = backend.head(&peer).unwrap().commit.unwrap();
     let root_remote_commit = commit_file(
         &peer,
@@ -169,13 +192,14 @@ fn default_merge_pull_does_not_fast_forward_root_before_member_prediction_reject
     )
     .unwrap();
     backend
-        .push(&peer, "origin", "refs/heads/main:refs/heads/main")
+        .push(&call(), &peer, "origin", "refs/heads/main:refs/heads/main")
         .unwrap();
     let root_index = fs::read(temp.path().join(".git/index")).unwrap();
     let lock = fs::read(temp.path().join(crate::artifact::LOCK_PATH)).unwrap();
 
     let error = handle_pull_head(
         &backend,
+        &call(),
         temp.path(),
         pull_head_request_with_sync(crate::SyncBehavior::Merge),
         "op_pull",
@@ -217,10 +241,17 @@ fn default_merge_pull_applies_a_planned_root_fast_forward_after_member_preflight
         .add_remote(temp.path(), "origin", bare.to_str().unwrap())
         .unwrap();
     backend
-        .push(temp.path(), "origin", "refs/heads/main:refs/heads/main")
+        .push(
+            &call(),
+            temp.path(),
+            "origin",
+            "refs/heads/main:refs/heads/main",
+        )
         .unwrap();
     let peer = root_remote.path().join("peer");
-    backend.clone_repo(bare.to_str().unwrap(), &peer).unwrap();
+    backend
+        .clone_repo(&call(), bare.to_str().unwrap(), &peer)
+        .unwrap();
     let remote_commit = commit_file(
         &peer,
         "remote-root.txt",
@@ -230,7 +261,7 @@ fn default_merge_pull_applies_a_planned_root_fast_forward_after_member_preflight
     )
     .unwrap();
     backend
-        .push(&peer, "origin", "refs/heads/main:refs/heads/main")
+        .push(&call(), &peer, "origin", "refs/heads/main:refs/heads/main")
         .unwrap();
 
     let key = root_remote.path().join("unused-key");
@@ -244,7 +275,7 @@ fn default_merge_pull_applies_a_planned_root_fast_forward_after_member_preflight
             private_key_path: key.to_str().unwrap().into(),
         }],
     });
-    let rejected = handle_pull_head(&backend, temp.path(), invalid, "invalid_identity");
+    let rejected = handle_pull_head(&backend, &call(), temp.path(), invalid, "invalid_identity");
     assert_eq!(
         backend.head(temp.path()).unwrap().commit.as_deref(),
         Some(root_before.as_str()),
@@ -257,6 +288,7 @@ fn default_merge_pull_applies_a_planned_root_fast_forward_after_member_preflight
 
     let response = handle_pull_head(
         &backend,
+        &call(),
         temp.path(),
         pull_head_request_with_sync(crate::SyncBehavior::Merge),
         "op_pull",
@@ -297,10 +329,17 @@ fn default_merge_pull_rejects_a_predicted_root_conflict_without_local_mutation()
         .add_remote(temp.path(), "origin", bare.to_str().unwrap())
         .unwrap();
     backend
-        .push(temp.path(), "origin", "refs/heads/main:refs/heads/main")
+        .push(
+            &call(),
+            temp.path(),
+            "origin",
+            "refs/heads/main:refs/heads/main",
+        )
         .unwrap();
     let peer = root_remote.path().join("peer");
-    backend.clone_repo(bare.to_str().unwrap(), &peer).unwrap();
+    backend
+        .clone_repo(&call(), bare.to_str().unwrap(), &peer)
+        .unwrap();
     commit_file(
         &peer,
         "root.txt",
@@ -310,7 +349,7 @@ fn default_merge_pull_rejects_a_predicted_root_conflict_without_local_mutation()
     )
     .unwrap();
     backend
-        .push(&peer, "origin", "refs/heads/main:refs/heads/main")
+        .push(&call(), &peer, "origin", "refs/heads/main:refs/heads/main")
         .unwrap();
     let local_commit = commit_file(
         temp.path(),
@@ -326,6 +365,7 @@ fn default_merge_pull_rejects_a_predicted_root_conflict_without_local_mutation()
 
     let error = handle_pull_head(
         &backend,
+        &call(),
         temp.path(),
         pull_head_request_with_sync(crate::SyncBehavior::Merge),
         "op_pull",
@@ -365,10 +405,17 @@ fn default_merge_pull_applies_a_clean_checked_root_merge_after_member_preflight(
         .add_remote(temp.path(), "origin", bare.to_str().unwrap())
         .unwrap();
     backend
-        .push(temp.path(), "origin", "refs/heads/main:refs/heads/main")
+        .push(
+            &call(),
+            temp.path(),
+            "origin",
+            "refs/heads/main:refs/heads/main",
+        )
         .unwrap();
     let peer = root_remote.path().join("peer");
-    backend.clone_repo(bare.to_str().unwrap(), &peer).unwrap();
+    backend
+        .clone_repo(&call(), bare.to_str().unwrap(), &peer)
+        .unwrap();
     let remote_commit = commit_file(
         &peer,
         "remote-root.txt",
@@ -378,7 +425,7 @@ fn default_merge_pull_applies_a_clean_checked_root_merge_after_member_preflight(
     )
     .unwrap();
     backend
-        .push(&peer, "origin", "refs/heads/main:refs/heads/main")
+        .push(&call(), &peer, "origin", "refs/heads/main:refs/heads/main")
         .unwrap();
     let local_commit = commit_file(
         temp.path(),
@@ -391,6 +438,7 @@ fn default_merge_pull_applies_a_clean_checked_root_merge_after_member_preflight(
 
     let response = handle_pull_head(
         &backend,
+        &call(),
         temp.path(),
         pull_head_request_with_sync(crate::SyncBehavior::Merge),
         "op_pull",

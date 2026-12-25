@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_backend::call;
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::sync::{
@@ -162,7 +163,7 @@ fn a_private_member_that_cannot_be_reached_or_hangs_up_is_an_error() {
 /// leaves that member out quietly, or fails with `failure`.
 fn clone_case(secret_url: &str, private: bool, failure: Option<ErrorCode>) {
     let temp = TempDir::new("private-member-clone");
-    let backend = Git2Backend::new();
+    let backend = Git2Backend::without_credential_helpers();
     let source = temp.path().join("source");
     fs::create_dir_all(&source).unwrap();
     handle_create_workspace(create_workspace_request(&source), "create").unwrap();
@@ -187,6 +188,7 @@ fn clone_case(secret_url: &str, private: bool, failure: Option<ErrorCode>) {
     let events = CollectingSink::default();
     let result = handle_clone_workspace(
         &backend,
+        &call(),
         request_meta(),
         source.to_str().unwrap(),
         target.to_str().unwrap(),
@@ -309,6 +311,7 @@ fn private_accessible_members_are_materialized_and_reported() {
     crate::artifact::write_manifest(temp.path(), &manifest).unwrap();
     let response = handle_materialize(
         &backend,
+        &call(),
         temp.path(),
         materialize_lock_request(false),
         "materialize",
@@ -325,6 +328,7 @@ fn private_policy_does_not_hide_root_access_failure() {
     let server = RefusingServer::new(404);
     let result = handle_clone_workspace(
         &Git2Backend::new(),
+        &call(),
         request_meta(),
         &server.url,
         temp.path().join("target").to_str().unwrap(),
@@ -349,6 +353,7 @@ fn private_policy_does_not_hide_or_delete_a_preexisting_nonrepo_directory() {
     fs::write(&sentinel, "existing work").unwrap();
     let result = handle_materialize(
         &backend,
+        &call(),
         temp.path(),
         materialize_lock_request(false),
         "materialize",
@@ -375,6 +380,7 @@ fn workspace_clone_with_only_inaccessible_private_members_succeeds_quietly() {
     let events = CollectingSink::default();
     let response = handle_clone_workspace(
         &backend,
+        &call(),
         request_meta(),
         source.to_str().unwrap(),
         target.to_str().unwrap(),

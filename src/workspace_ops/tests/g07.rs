@@ -1,5 +1,6 @@
 use crate::git::{Git2Backend, GitBackend};
 use crate::model::ErrorCode;
+use crate::test_backend::{CloneRepo as _, call};
 
 use super::*;
 
@@ -12,14 +13,14 @@ pub(crate) fn pull_head_divergence_blocks_all_selected_members_before_branch_mut
     let good = RemoteFixture::new("pull-good");
     let good_first = good.commit_and_push("README.md", "one", "initial", &backend);
     backend
-        .clone_repo(good.remote_url(), &temp.path().join("repos/good"))
+        .clone_repo(&call(), good.remote_url(), &temp.path().join("repos/good"))
         .unwrap();
     let good_second = good.commit_and_push("README.md", "two", "second", &backend);
 
     let bad = RemoteFixture::new("pull-bad");
     let bad_first = bad.commit_and_push("README.md", "one", "initial", &backend);
     backend
-        .clone_repo(bad.remote_url(), &temp.path().join("repos/bad"))
+        .clone_repo(&call(), bad.remote_url(), &temp.path().join("repos/bad"))
         .unwrap();
     let bad_parent = git2::Oid::from_str(&bad_first).unwrap();
     let bad_local = commit_file(
@@ -40,7 +41,14 @@ pub(crate) fn pull_head_divergence_blocks_all_selected_members_before_branch_mut
         ],
     );
 
-    let err = handle_pull_head(&backend, temp.path(), pull_head_request(), "op_pull").unwrap_err();
+    let err = handle_pull_head(
+        &backend,
+        &call(),
+        temp.path(),
+        pull_head_request(),
+        "op_pull",
+    )
+    .unwrap_err();
 
     assert_eq!(err.code, ErrorCode::DivergedMember);
     assert_eq!(

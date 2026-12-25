@@ -430,15 +430,6 @@ impl GitRepository for FakeGitRepository {
             path: path.to_path_buf(),
         })
     }
-    fn clone_repo(&self, url: &str, path: &Path) -> ModelResult<GitCloneResult> {
-        unsupported("clone_repo")
-    }
-    fn fetch(&self, path: &Path, remote: &str) -> ModelResult<GitFetchResult> {
-        unsupported("fetch")
-    }
-    fn ls_remote(&self, path: &Path, remote: &str) -> ModelResult<Vec<GitRemoteRef>> {
-        unsupported("ls_remote")
-    }
     fn fast_forward(
         &self,
         path: &Path,
@@ -576,9 +567,6 @@ impl GitRepository for FakeGitRepository {
     fn add_remote(&self, path: &Path, name: &str, url: &str) -> ModelResult<GitRemoteResult> {
         unsupported("add_remote")
     }
-    fn push(&self, path: &Path, remote: &str, refspec: &str) -> ModelResult<GitPushResult> {
-        unsupported("push")
-    }
     fn fetch_anonymous(
         &self,
         path: &Path,
@@ -700,9 +688,6 @@ impl GitRepository for FakeGitRepository {
     }
     fn tag_delete(&self, path: &Path, name: &str) -> ModelResult<()> {
         unsupported("tag_delete")
-    }
-    fn tag_fetch(&self, path: &Path, remote: &str) -> ModelResult<GitFetchResult> {
-        unsupported("tag_fetch")
     }
     fn observe_direct_ref(&self, path: &Path, name: &str) -> ModelResult<GitDirectRefObservation> {
         if self
@@ -1075,5 +1060,83 @@ impl GitRepository for FakeGitRepository {
             .get(commit)
             .ok_or_else(|| failed("commit missing"))?;
         Ok(tree.get(relative_path).cloned())
+    }
+}
+
+#[allow(unused_variables)]
+impl RemoteGit for FakeGitRepository {
+    fn read_remote_file(
+        &self,
+        call: &CallContext,
+        url: &str,
+        remote: &str,
+        relative_path: &str,
+    ) -> ModelResult<Option<Vec<u8>>> {
+        unsupported("read_remote_file")
+    }
+    fn clone_repo_named(
+        &self,
+        call: &CallContext,
+        url: &str,
+        path: &Path,
+        remote: &str,
+        progress: &dyn Fn(crate::GitTransferProgress),
+    ) -> ModelResult<GitCloneResult> {
+        unsupported("clone_repo_named")
+    }
+    fn fetch(&self, call: &CallContext, path: &Path, remote: &str) -> ModelResult<GitFetchResult> {
+        unsupported("fetch")
+    }
+    fn tag_fetch(
+        &self,
+        call: &CallContext,
+        path: &Path,
+        remote: &str,
+    ) -> ModelResult<GitFetchResult> {
+        unsupported("tag_fetch")
+    }
+    fn ls_remote(
+        &self,
+        call: &CallContext,
+        path: &Path,
+        remote: &str,
+    ) -> ModelResult<Vec<GitRemoteRef>> {
+        unsupported("ls_remote")
+    }
+    fn ls_remote_url(
+        &self,
+        call: &CallContext,
+        path: &Path,
+        url: &str,
+        remote_name: &str,
+        identity_repo: Option<&Path>,
+    ) -> ModelResult<Vec<GitRemoteRef>> {
+        unsupported("ls_remote_url")
+    }
+    fn push(
+        &self,
+        call: &CallContext,
+        path: &Path,
+        remote: &str,
+        refspec: &str,
+    ) -> ModelResult<GitPushResult> {
+        unsupported("push")
+    }
+    fn prepare_push(
+        &self,
+        call: &CallContext,
+        path: &Path,
+        remote: &str,
+        refspec: &str,
+    ) -> ModelResult<GitPreparedPush> {
+        unsupported("prepare_push")
+    }
+    fn push_prepared(
+        &self,
+        call: &CallContext,
+        path: &Path,
+        plan: &GitPreparedPush,
+    ) -> ModelResult<GitPushResult> {
+        unsupported("push_prepared")
     }
 }

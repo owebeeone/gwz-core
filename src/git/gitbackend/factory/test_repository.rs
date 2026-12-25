@@ -2,6 +2,7 @@
 //! forward, including optional methods: native behavior must not fall back to
 //! a trait default merely because a caller went through the factory.
 use super::*;
+use gwz_connect::CallContext;
 
 #[derive(Clone, Copy)]
 enum Mode {
@@ -80,19 +81,12 @@ impl GitRepository for GitTestRepository {
     forward!(set_remote_identity(_path: &Path, _remote: &str, _value: Option<&str>,) -> ModelResult<()>);
     forward!(validate_remote_identity(_path: &Path, _remote: &str, _push: bool,) -> ModelResult<()>);
     forward!(validate_url_identity(_identity_repo: Option<&Path>, _remote: &str, _url: &str,) -> ModelResult<()>);
-    forward!(read_remote_file(_url: &str, _remote: &str, _relative_path: &str,) -> ModelResult<Option<Vec<u8>>>);
     forward!(is_repository(path: &Path) -> ModelResult<bool>);
     forward!(commit_exists(_path: &Path, _oid: &str) -> ModelResult<bool>);
     forward!(read_file_at_commit(_path: &Path, _commit: &str, _relative_path: &str,) -> ModelResult<Option<Vec<u8>>>);
     forward!(commit_matches_merge(_path: &Path, _commit: &str, _first_parent: &str, _second_parent: &str, _message: &str,) -> ModelResult<bool>);
     forward!(commit_matches_prepared_merge(_path: &Path, _commit: &str, _first_parent: &str, _second_parent: &str, _message: &str, _prepared: &GitPreparedCommit,) -> ModelResult<bool>);
     forward!(create_repo(path: &Path) -> ModelResult<GitCreateResult>);
-    forward!(clone_repo(url: &str, path: &Path) -> ModelResult<GitCloneResult>);
-    forward!(clone_repo_with_progress(url: &str, path: &Path, _progress: &dyn Fn(crate::GitTransferProgress),) -> ModelResult<GitCloneResult>);
-    forward!(clone_repo_named(url: &str, path: &Path, remote: &str, progress: &dyn Fn(crate::GitTransferProgress),) -> ModelResult<GitCloneResult>);
-    forward!(fetch(path: &Path, remote: &str) -> ModelResult<GitFetchResult>);
-    forward!(ls_remote(path: &Path, remote: &str) -> ModelResult<Vec<GitRemoteRef>>);
-    forward!(ls_remote_url(_path: &Path, _url: &str, _remote_name: &str, _identity_repo: Option<&Path>,) -> ModelResult<Vec<GitRemoteRef>>);
     forward!(fast_forward(path: &Path, branch: &str, upstream_ref: &str,) -> ModelResult<GitUpdateResult>);
     forward!(merge_upstream(path: &Path, branch: &str, upstream_ref: &str,) -> ModelResult<GitIntegrateResult>);
     forward!(merge_upstream_checked(_path: &Path, _branch: &str, _expected_before: &str, _source_commit: &str, _message: &str, _attribution: Option<&crate::model::OperationAttribution>,) -> ModelResult<GitIntegrateResult>);
@@ -147,9 +141,6 @@ impl GitRepository for GitTestRepository {
     forward!(head(path: &Path) -> ModelResult<GitHeadState>);
     forward!(remotes(path: &Path) -> ModelResult<Vec<GitRemote>>);
     forward!(add_remote(path: &Path, name: &str, url: &str) -> ModelResult<GitRemoteResult>);
-    forward!(push(path: &Path, remote: &str, refspec: &str) -> ModelResult<GitPushResult>);
-    forward!(prepare_push(_path: &Path, _remote: &str, _refspec: &str,) -> ModelResult<GitPreparedPush>);
-    forward!(push_prepared(_path: &Path, _plan: &GitPreparedPush) -> ModelResult<GitPushResult>);
     forward!(last_known_ref(path: &Path, remote: &str, destination: &str) -> ModelResult<Option<String>>);
     forward!(fetch_anonymous(path: &Path, url: &str, refspecs: &[&str],) -> ModelResult<GitFetchResult>);
     forward!(push_anonymous(path: &Path, url: &str, refspec: &str) -> ModelResult<GitPushResult>);
@@ -170,5 +161,17 @@ impl GitRepository for GitTestRepository {
     forward!(tag_create(path: &Path, name: &str, message: Option<&str>, signed: bool,) -> ModelResult<GitTagResult>);
     forward!(tag_list(path: &Path) -> ModelResult<Vec<String>>);
     forward!(tag_delete(path: &Path, name: &str) -> ModelResult<()>);
-    forward!(tag_fetch(path: &Path, remote: &str) -> ModelResult<GitFetchResult>);
+}
+
+impl RemoteGit for GitTestRepository {
+    forward!(read_remote_file(call: &CallContext, _url: &str, _remote: &str, _relative_path: &str,) -> ModelResult<Option<Vec<u8>>>);
+    forward!(clone_repo_with_progress(call: &CallContext, url: &str, path: &Path, _progress: &dyn Fn(crate::GitTransferProgress),) -> ModelResult<GitCloneResult>);
+    forward!(clone_repo_named(call: &CallContext, url: &str, path: &Path, remote: &str, progress: &dyn Fn(crate::GitTransferProgress),) -> ModelResult<GitCloneResult>);
+    forward!(fetch(call: &CallContext, path: &Path, remote: &str) -> ModelResult<GitFetchResult>);
+    forward!(ls_remote(call: &CallContext, path: &Path, remote: &str) -> ModelResult<Vec<GitRemoteRef>>);
+    forward!(ls_remote_url(call: &CallContext, _path: &Path, _url: &str, _remote_name: &str, _identity_repo: Option<&Path>,) -> ModelResult<Vec<GitRemoteRef>>);
+    forward!(push(call: &CallContext, path: &Path, remote: &str, refspec: &str) -> ModelResult<GitPushResult>);
+    forward!(prepare_push(call: &CallContext, _path: &Path, _remote: &str, _refspec: &str,) -> ModelResult<GitPreparedPush>);
+    forward!(push_prepared(call: &CallContext, _path: &Path, _plan: &GitPreparedPush) -> ModelResult<GitPushResult>);
+    forward!(tag_fetch(call: &CallContext, path: &Path, remote: &str) -> ModelResult<GitFetchResult>);
 }

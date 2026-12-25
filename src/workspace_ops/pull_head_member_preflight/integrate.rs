@@ -5,7 +5,7 @@
 use std::path::Path;
 
 use crate::artifact::{self, LockArtifact, ManifestArtifact, ManifestMember};
-use crate::git::{GitBackend, GitPullUpdate};
+use crate::git::{CallContext, GitBackend, GitPullUpdate, check};
 use crate::model::{ErrorCode, ModelError, ModelResult};
 use crate::operation::OpenMergeCommand;
 
@@ -23,6 +23,7 @@ use super::root_lock::pull_member_state;
 #[allow(clippy::too_many_arguments)]
 pub(super) fn integrate_pull<B: GitBackend + GitPullUpdate>(
     backend: &B,
+    call: &CallContext,
     root: &Path,
     manifest: &ManifestArtifact,
     mut lock: LockArtifact,
@@ -67,7 +68,9 @@ pub(super) fn integrate_pull<B: GitBackend + GitPullUpdate>(
     }
 
     for (member, plan) in members.into_iter().zip(plans) {
-        rows.push(integrate_member(backend, root, member, plan, &mut lock));
+        rows.push(integrate_member(
+            backend, call, root, member, plan, &mut lock,
+        ));
     }
     // CAPABILITY-FREE EXCEPTION, §10 rows `:278`/`:279`: `gwz pull` is under the mutation guard, so all three lock writers and both boundary writers here stay raw permanently (2026-09-02, GwzM5-8R2E-CapabilityFreeAmendment.md §3).
     if let Err(error) = artifact::write_lock(root, &lock)
@@ -83,16 +86,17 @@ pub(super) fn integrate_pull<B: GitBackend + GitPullUpdate>(
 }
 
 /// Integrate one member and record in `lock` the state it is then in, whether or not the
-/// update succeeded. A member whose state cannot be read keeps the entry it has.
+/// update succeeded, or was not started after a cancel. A member whose state cannot be read keeps the entry it has.
 fn integrate_member<B: GitBackend + GitPullUpdate>(
     backend: &B,
+    call: &CallContext,
     root: &Path,
     member: &ManifestMember,
     plan: &PullHeadPlan,
     lock: &mut LockArtifact,
 ) -> crate::MemberResponse {
     let member_root = root.join(&plan.state.path);
-    let applied = apply_pull_action(backend, &member_root, plan);
+    let applied = check(call).and_then(|()| apply_pull_action(backend, &member_root, plan));
     let observed = (|| {
         if !backend.is_repository(&member_root)? {
             return Ok(plan.state.clone());

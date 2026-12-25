@@ -1,5 +1,6 @@
 use crate::artifact::read_lock;
 use crate::git::Git2Backend;
+use crate::test_backend::call;
 
 use crate::operation::NullSink;
 
@@ -13,6 +14,7 @@ pub(crate) fn pull_snapshot_rewrites_lock_after_success() {
 
     handle_pull_snapshot(
         &backend,
+        &call(),
         temp.path(),
         crate::PullSnapshotRequest {
             meta: request_meta_with_workspace(),

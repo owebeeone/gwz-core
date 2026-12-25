@@ -1,8 +1,10 @@
 use super::*;
+use crate::test_backend::call;
 
 #[test]
-pub(crate) fn remote_credentials_support_ssh_agent_username_and_default_auth() {
+pub(crate) fn remote_credentials_support_ssh_agent_and_username_auth() {
     let ssh = remote_credential(
+        &call(),
         "ssh://github.com/example/repo.git",
         Some("git"),
         git2::CredentialType::SSH_KEY,
@@ -13,6 +15,7 @@ pub(crate) fn remote_credentials_support_ssh_agent_username_and_default_auth() {
     assert!(ssh.has_username());
 
     let username = remote_credential(
+        &call(),
         "ssh://github.com/example/repo.git",
         None,
         git2::CredentialType::USERNAME,
@@ -22,12 +25,15 @@ pub(crate) fn remote_credentials_support_ssh_agent_username_and_default_auth() {
     .unwrap();
     assert!(username.has_username());
 
-    remote_credential(
+    // The caller has more to offer then, on Windows.
+    let unusable = remote_credential(
+        &call(),
         "https://github.com/example/repo.git",
         None,
         git2::CredentialType::DEFAULT,
-        CredentialHelperPolicy::Disabled,
+        CredentialHelperPolicy::AllowConfigured,
         &mut 0u32,
-    )
-    .unwrap();
+    );
+    let error = unusable.err().unwrap();
+    assert!(error.message().contains("no way to sign in"), "{error}");
 }

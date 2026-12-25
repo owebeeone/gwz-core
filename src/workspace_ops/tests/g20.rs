@@ -1,3 +1,4 @@
+use crate::test_backend::call;
 use std::fs;
 use std::path::Path;
 
@@ -106,6 +107,7 @@ fn init_two_member_workspace(temp: &Path, backend: &crate::git::Git2Backend) {
     lib.commit_and_push("tracked.txt", "base\n", "initial", backend);
     handle_init_from_sources(
         backend,
+        &call(),
         temp,
         crate::InitFromSourcesRequest {
             meta: request_meta(),

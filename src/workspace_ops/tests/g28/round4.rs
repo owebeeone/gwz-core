@@ -1,6 +1,7 @@
 //! gwz 1.0.19 hotfix, round 4 rows (the narrowed hotfix: `--force` deletes no untracked
 //! file): one per finding of the round-4 Code (R4-Fn) and State (S4-Fn) reviews, same
 //! fixture as the parent rows.
+use crate::git::RemoteGit;
 use std::fs;
 use std::path::Path;
 
@@ -22,7 +23,12 @@ fn directory_becomes_file(from: &str, to: &str) -> PullWorkspace {
     ws.member_before = ws.member_after.clone();
     ws.member_after = commit_change(&source, &[(to, "file\n")], &[from], "dir becomes a file");
     Git2Backend::new()
-        .push(&source, "origin", "refs/heads/main:refs/heads/main")
+        .push(
+            &call(),
+            &source,
+            "origin",
+            "refs/heads/main:refs/heads/main",
+        )
         .unwrap();
     ws.root_before = ws.root_after.clone();
     ws.root_after = push_root_commit(&ws, "peer-link", "root-link.txt");
@@ -111,7 +117,12 @@ fn row31c_untracked_hard_link_of_a_removed_tracked_file_is_an_ordinary_collision
     ws.member_before = ws.member_after.clone();
     ws.member_after = commit_change(&source, &[("b.txt", "new\n")], &["README.md"], "rename");
     Git2Backend::new()
-        .push(&source, "origin", "refs/heads/main:refs/heads/main")
+        .push(
+            &call(),
+            &source,
+            "origin",
+            "refs/heads/main:refs/heads/main",
+        )
         .unwrap();
     ws.root_before = ws.root_after.clone();
     ws.root_after = push_root_commit(&ws, "peer-link", "root-link.txt");
@@ -169,7 +180,7 @@ cfg_if::cfg_if! {
                 "add b",
             );
             Git2Backend::new()
-                .push(&source, "origin", "refs/heads/main:refs/heads/main")
+                .push(&call(), &source, "origin", "refs/heads/main:refs/heads/main")
                 .unwrap();
             ws.root_before = ws.root_after.clone();
             ws.root_after = push_root_commit(&ws, "peer-nfd", "root-nfd.txt");
@@ -261,7 +272,12 @@ fn row33_a_case_alias_of_a_tracked_entry_the_update_keeps_refuses_naming_both() 
     ws.member_before = ws.member_after.clone();
     ws.member_after = commit_case_alias(&source, "foo.txt");
     Git2Backend::new()
-        .push(&source, "origin", "refs/heads/main:refs/heads/main")
+        .push(
+            &call(),
+            &source,
+            "origin",
+            "refs/heads/main:refs/heads/main",
+        )
         .unwrap();
     ws.root_before = ws.root_after.clone();
     ws.root_after = push_root_commit(&ws, "peer-alias", "root-alias.txt");

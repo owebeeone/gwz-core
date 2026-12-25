@@ -1,8 +1,16 @@
 use super::transport_observations::TransportAttempt;
 use super::*;
 use crate::git::remote_failure::unanswered_sign_in;
+use gwz_connect::CallContext;
+use gwz_credentials::HelperError;
+use gwz_process::Program;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 pub(crate) mod identity;
+mod server;
+
+pub(crate) use server::{Server, reaching};
 
 cfg_if::cfg_if! {
     if #[cfg(any(windows, test))] {
@@ -13,6 +21,10 @@ cfg_if::cfg_if! {
 /// The SSH and network stall limit when the caller configures none. A sign-in
 /// at a large host can take several seconds.
 pub const DEFAULT_SERVER_TIMEOUT_MS: i32 = 9000;
+
+/// How long Git's credential helpers may take for one answer: enough to sign in
+/// in a window they open. A helper that hangs must not hold a script for ever.
+const HELPER_LIMIT: Duration = Duration::from_secs(300);
 
 #[derive(Default)]
 struct TimeoutState {
@@ -76,28 +88,34 @@ fn apply_server_timeout(ms: i32) -> ModelResult<()> {
 }
 
 pub(crate) fn remote_fetch_options(
-    credential_helpers: CredentialHelperPolicy,
+    call: &CallContext,
+    backend: &Git2Backend,
     identity: Option<identity::SelectedIdentity>,
     attempt: Option<TransportAttempt>,
+    server: &Server,
 ) -> git2::FetchOptions<'static> {
-    fetch_options_with_progress(credential_helpers, identity, attempt, None)
+    fetch_options_with_progress(call, backend, identity, attempt, server, None)
 }
 
 pub(crate) fn fetch_options_with_progress<'a>(
-    credential_helpers: CredentialHelperPolicy,
+    call: &CallContext,
+    backend: &Git2Backend,
     identity: Option<identity::SelectedIdentity>,
     attempt: Option<TransportAttempt>,
+    server: &Server,
     progress: Option<&'a dyn Fn(crate::GitTransferProgress)>,
 ) -> git2::FetchOptions<'a> {
-    let mut callbacks = remote_callbacks(credential_helpers, identity, attempt);
+    let mut callbacks = remote_callbacks(call, backend, identity, attempt, server);
     if let Some(progress) = progress {
+        let call = call.clone();
         callbacks.transfer_progress(move |stats| {
             progress(git_transfer_progress(&stats));
-            true
+            call.check().is_ok()
         });
     }
     let mut options = git2::FetchOptions::new();
     options.remote_callbacks(callbacks);
+    options.follow_redirects(server.redirects());
     options
 }
 
@@ -113,14 +131,19 @@ pub(crate) struct PushReport {
     pub(crate) updates: std::cell::RefCell<Vec<(String, git2::Oid)>>,
 }
 
-pub(crate) fn remote_push_options(
-    credential_helpers: CredentialHelperPolicy,
+pub(crate) fn remote_push_options<'a>(
+    call: &CallContext,
+    backend: &Git2Backend,
     identity: Option<identity::SelectedIdentity>,
     attempt: Option<TransportAttempt>,
-    report: &PushReport,
-) -> git2::PushOptions<'_> {
-    let mut callbacks = remote_callbacks(credential_helpers, identity, attempt);
-    callbacks.push_negotiation(|updates| {
+    server: &Server,
+    report: &'a PushReport,
+) -> git2::PushOptions<'a> {
+    let mut callbacks = remote_callbacks(call, backend, identity, attempt, server);
+    let call = call.clone();
+    // Between the server's list of refs and the transfer.
+    callbacks.push_negotiation(move |updates| {
+        go_on(&call)?;
         report
             .updates
             .borrow_mut()
@@ -146,6 +169,7 @@ pub(crate) fn remote_push_options(
     });
     let mut options = git2::PushOptions::new();
     options.remote_callbacks(callbacks);
+    options.follow_redirects(server.redirects());
     options
 }
 
@@ -156,20 +180,61 @@ fn credential_kind(credential: &git2::Cred) -> git2::CredentialType {
     git2::CredentialType::from_bits_truncate(credential.credtype() as u32)
 }
 
+/// The error that makes libgit2 give up a call whose operation was cancelled.
+fn go_on(call: &CallContext) -> Result<(), git2::Error> {
+    call.check().map_err(|failure| {
+        git2::Error::new(
+            git2::ErrorCode::User,
+            git2::ErrorClass::Callback,
+            failure.to_string(),
+        )
+    })
+}
+
+/// The callbacks of a call to a remote. All of them end it once `call` is
+/// cancelled. A caller that sets another `transfer_progress` keeps to that.
+///
+/// While they live, libgit2 is taken to be at work with the remote; see
+/// [`Git2Backend::ending_process_with`].
 pub(crate) fn remote_callbacks<'a>(
-    credential_helpers: CredentialHelperPolicy,
+    call: &CallContext,
+    backend: &Git2Backend,
     identity: Option<identity::SelectedIdentity>,
     attempt: Option<TransportAttempt>,
+    server: &Server,
 ) -> git2::RemoteCallbacks<'a> {
     let mut callbacks = git2::RemoteCallbacks::new();
+    let watched = call.clone();
+    callbacks.transfer_progress(move |_| watched.check().is_ok());
+    let watched = call.clone();
+    callbacks.sideband_progress(move |_| watched.check().is_ok());
+    let watched = call.clone();
     // libgit2 re-invokes this after each auth rejection; track SSH attempts so we offer
     // the agent once and then fail, instead of re-offering a dead credential forever.
     let mut ssh_attempts = 0u32;
     // A helper is asked once per attempt: libgit2 calls again when the server
     // refuses the answer, and the same helper would only give it again.
-    let mut helpers = credential_helpers;
+    let mut helpers = backend.credential_helpers;
     let mut helper_answered = false;
+    // Why no helper answered, once the sign-in of the Windows session was offered.
+    let mut session_offered = None;
+    let server = server.clone();
+    let process = backend.process.clone();
+    let at_work = move |call: &CallContext| {
+        let end = Arc::clone(&process.as_ref()?.end);
+        Some(call.cancel().on_cancel(move || end()))
+    };
+    let mut working = at_work(call);
     callbacks.credentials(move |url, username_from_url, allowed_types| {
+        go_on(&watched)?;
+        if server.elsewhere {
+            return Err(git2::Error::new(
+                git2::ErrorCode::Auth,
+                git2::ErrorClass::Callback,
+                "the address leads to another host, and GWZ signs in only to the host it names; \
+                 use the address of that host",
+            ));
+        }
         if ssh_attempts != 0 && allowed_types.is_ssh_key() {
             if let Some(unanswered) = unanswered_sign_in() {
                 return Err(unanswered);
@@ -189,6 +254,12 @@ pub(crate) fn remote_callbacks<'a>(
                  stored credential and the account's access",
             ));
         }
+        if let Some(unanswered) = session_offered.take() {
+            if let Some(attempt) = &attempt {
+                attempt.rejected();
+            }
+            return Err(unanswered);
+        }
         let credential = if let Some(identity) = &identity {
             explicit_credential(
                 identity,
@@ -197,20 +268,33 @@ pub(crate) fn remote_callbacks<'a>(
                 &mut ssh_attempts,
             )
         } else {
+            // A cancel ends a helper, and so this call too.
+            drop(working.take());
+            let address = server.asking(url, username_from_url).unwrap_or_default();
             let credential = remote_credential(
-                url,
+                &watched,
+                &address,
                 username_from_url,
                 allowed_types,
                 helpers,
                 &mut ssh_attempts,
             );
+            go_on(&watched)?;
+            working = at_work(&watched);
             if allowed_types.is_user_pass_plaintext() {
                 helpers = CredentialHelperPolicy::Disabled;
                 helper_answered = credential
                     .as_ref()
                     .is_ok_and(|value| credential_kind(value).is_user_pass_plaintext());
             }
-            credential
+            match credential {
+                // Only on Windows does libgit2 know how to use it.
+                Err(unanswered) if cfg!(windows) && allowed_types.is_default() => {
+                    session_offered = Some(unanswered);
+                    git2::Cred::default()
+                }
+                credential => credential,
+            }
         };
         if let (Some(attempt), Ok(credential)) = (&attempt, &credential) {
             let kind = credential_kind(credential);
@@ -262,6 +346,7 @@ pub(crate) fn explicit_credential(
 }
 
 pub(crate) fn remote_credential(
+    call: &CallContext,
     url: &str,
     username_from_url: Option<&str>,
     allowed_types: git2::CredentialType,
@@ -297,19 +382,46 @@ pub(crate) fn remote_credential(
     if allowed_types.is_username() {
         return git2::Cred::username(username);
     }
-    if allowed_types.is_user_pass_plaintext()
-        && credential_helpers == CredentialHelperPolicy::AllowConfigured
-        && let Ok(config) = git2::Config::open_default()
-        && let Ok(credential) = git2::Cred::credential_helper(&config, url, username_from_url)
-    {
-        return Ok(credential);
-    }
-    if allowed_types.is_default() {
-        return git2::Cred::default();
-    }
-    Err(git2::Error::new(
+    let mut unanswered = git2::Error::new(
         git2::ErrorCode::Auth,
         git2::ErrorClass::Callback,
-        "GWZ could not acquire credentials for the requested remote",
-    ))
+        if allowed_types.is_user_pass_plaintext() {
+            "GWZ could not acquire credentials for the requested remote"
+        } else {
+            "the server offers no way to sign in that GWZ could use"
+        },
+    );
+    if allowed_types.is_user_pass_plaintext()
+        && credential_helpers == CredentialHelperPolicy::AllowConfigured
+    {
+        match helper_credential(call, url, username_from_url, HELPER_LIMIT) {
+            Ok(credential) => return Ok(credential),
+            Err(error) => unanswered = error,
+        }
+    }
+    Err(unanswered)
+}
+
+/// Asks Git's credential helpers, for `limit` at most. The error says why there
+/// is no answer, and nothing of what a helper wrote.
+pub(crate) fn helper_credential(
+    call: &CallContext,
+    url: &str,
+    username: Option<&str>,
+    limit: Duration,
+) -> Result<git2::Cred, git2::Error> {
+    let call = call.with_deadline(Instant::now() + limit);
+    match gwz_credentials::fill(&call, Program::new("git"), url, username) {
+        Ok(answer) => {
+            git2::Cred::userpass_plaintext(answer.username.expose(), answer.password.expose())
+        }
+        Err(error) => Err(git2::Error::new(
+            match error {
+                HelperError::TimedOut => git2::ErrorCode::Timeout,
+                _ => git2::ErrorCode::Auth,
+            },
+            git2::ErrorClass::Callback,
+            format!("the server asks for a user name and password, but {error}"),
+        )),
+    }
 }

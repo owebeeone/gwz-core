@@ -9,12 +9,19 @@ Git operations.
 
 The trait covers:
 
-- repository creation, clone, fetch, push, and ls-remote;
+- repository creation;
 - fast-forward, merge, rebase, reset, commit checkout, branch checkout, branch
   list/create/delete/switch, and stash push/list/apply/pop/drop;
 - status, HEAD, remotes, ref reads, and ancestry checks;
-- staging, committing, tag create/list/delete/fetch;
-- optional transfer progress during clone/fetch-like work.
+- staging, committing, tag create/list/delete.
+
+What contacts a remote is a trait of its own, `git::RemoteGit`: clone, fetch, tag
+fetch, push, ls-remote, reading one remote file, and transfer progress. Each method
+takes the `git::CallContext` of the running request, and so does each handler that
+uses one. Once it is cancelled or out of time, the handlers start no other
+repository, record and report what is done, and give the rest the code `cancelled`
+(or `remote_timed_out`). `CallContext::new(Cancel::new(), None)` is one that never
+ends.
 
 Handlers rely on backend self-verification. Checkout/update primitives re-open
 repositories and verify HEAD/worktree state before reporting success. Commit and
@@ -27,7 +34,11 @@ tag primitives verify that Git advanced or created the expected object.
 which is useful for tests or hosts that want credential prompts to fail fast.
 `Git2Backend::for_operation(cancel, terminal)` is `new()` for a host that can
 cancel: `cancel` ends a running `git commit` or `git tag` with its hooks and
-signer, and the call reports `cancelled`. It does not interrupt libgit2.
+signer, and the call reports `cancelled`. libgit2 is stopped by the `CallContext`,
+but not while it waits for a server: the call then returns when libgit2 does. A host
+that would rather end its process than wait adds `.ending_process_with(end)`: a cancel
+then calls `end` if libgit2 is at work with a remote, unless each such call is only
+waiting for a credential helper, which the cancel ends.
 `terminal` is the host's one `git::SharedTerminal`: programs that may ask the
 user something run one at a time. A host that a script runs in the background
 gives `None`, for the terminal is then the script's; a hook or a signer that asks
@@ -60,9 +71,16 @@ Credential behavior is intentionally bounded:
   rather than retrying indefinitely. If the server's answer came too late, the
   error is a timeout (`remote_timed_out`) and not a rejected identity.
 - Username credentials are supplied when libgit2 asks for username-only auth.
-- HTTPS username/password helpers are used only when credential helpers are
-  allowed.
-- Default credentials are offered if libgit2 allows them.
+- A user name and password come from Git's credential helpers, when they are
+  allowed and the server has asked. `git credential fill` asks them, so the
+  system and global settings, `credential.<url>.*` included, decide as for `git`
+  itself; those of a repository do not. `git` must be on `PATH`. GWZ never
+  prompts on the terminal, though a helper may open a window, and stores or
+  erases nothing. The helpers have 5 minutes, and end with the `CallContext`.
+  Without an answer, the error says whether no helper is configured, all
+  declined, or one failed.
+- On Windows, when no helper answered and the server offers Negotiate or NTLM, the
+  sign-in of the Windows session is offered once.
 
 No protocol field carries secret material. `OperationAttribution.credential_ref`
 is only a driver-local handle.

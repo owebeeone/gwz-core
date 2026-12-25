@@ -4,7 +4,10 @@
 
 use super::*;
 use crate::artifact::{ConfIntegrityVerdict, LOCK_PATH, inspect_conf_integrity, read_lock};
+use crate::test_backend::call;
 use crate::{AggregateStatus, MemberStatus, SyncBehavior};
+
+mod cancelled;
 
 /// A workspace whose members `mem_a`, `mem_b`, ... are each one commit behind their
 /// remote, the lock recording the commit each one is on.
@@ -79,6 +82,7 @@ impl BehindWorkspace {
         let events = CollectingSink::default();
         let result = handle_pull_head_with_events(
             &self.backend,
+            &call(),
             self.root(),
             pull_head_request_with_sync(sync),
             "op_pull",
@@ -279,6 +283,7 @@ fn a_root_that_fails_to_move_refuses_the_pull_and_still_finishes_the_events() {
 
     let error = handle_pull_head_with_events(
         &ws.backend,
+        &call(),
         ws.root(),
         pull_head_request_with_sync(SyncBehavior::FfOnly),
         "op_pull",

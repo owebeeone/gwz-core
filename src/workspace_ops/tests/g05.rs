@@ -1,6 +1,7 @@
 use crate::git::{Git2Backend, GitBackend};
 use crate::model::ErrorCode;
 use crate::operation::NullSink;
+use crate::test_backend::call;
 
 use super::*;
 
@@ -13,6 +14,7 @@ pub(crate) fn missing_snapshot_or_tag_fails_before_mutation() {
     assert_eq!(
         handle_materialize(
             &backend,
+            &call(),
             temp.path(),
             materialize_named_request(crate::MaterializeTargetKind::Snapshot, "missing"),
             "op_materialize",
@@ -25,6 +27,7 @@ pub(crate) fn missing_snapshot_or_tag_fails_before_mutation() {
     assert_eq!(
         handle_materialize(
             &backend,
+            &call(),
             temp.path(),
             materialize_named_request(crate::MaterializeTargetKind::Tag, "missing"),
             "op_materialize",

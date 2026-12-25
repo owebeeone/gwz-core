@@ -26,3 +26,21 @@ pub(crate) fn modes() -> &'static Modes {
         modes
     })
 }
+
+/// The context of a call to a remote that nobody cancels.
+pub(crate) fn call() -> crate::git::CallContext {
+    crate::git::CallContext::new(crate::git::Cancel::new(), None)
+}
+
+/// A clone whose progress nobody follows.
+pub(crate) trait CloneRepo: crate::git::RemoteGit {
+    fn clone_repo(
+        &self,
+        call: &crate::git::CallContext,
+        url: &str,
+        path: &std::path::Path,
+    ) -> crate::model::ModelResult<crate::git::GitCloneResult> {
+        self.clone_repo_with_progress(call, url, path, &|_progress| {})
+    }
+}
+impl<T: crate::git::RemoteGit + ?Sized> CloneRepo for T {}

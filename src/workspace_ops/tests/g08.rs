@@ -1,3 +1,5 @@
+use crate::git::RemoteGit;
+use crate::test_backend::{CloneRepo as _, call};
 use std::path::Path;
 
 use crate::git::{Git2Backend, GitBackend};
@@ -24,6 +26,7 @@ fn unknown_identity_override_refuses_before_root_publication() {
     std::fs::write(&key, "fixture: this unused key must never be offered").unwrap();
     let result = handle_push(
         &backend,
+        &call(),
         temp.path(),
         crate::PushRequest {
             meta: crate::RequestMeta {
@@ -67,13 +70,20 @@ fn member_rejection_leaves_selected_root_remote_unchanged() {
     set_identity(temp.path());
     let root_before = commit_file(temp.path(), "root.txt", "before", "before", &[]).unwrap();
     backend
-        .push(temp.path(), "origin", "refs/heads/main:refs/heads/main")
+        .push(
+            &call(),
+            temp.path(),
+            "origin",
+            "refs/heads/main:refs/heads/main",
+        )
         .unwrap();
 
     let fixture = RemoteFixture::new("push-barrier-member");
     let first = fixture.commit_and_push("README.md", "one", "initial", &backend);
     let app = temp.path().join("repos/app");
-    backend.clone_repo(fixture.remote_url(), &app).unwrap();
+    backend
+        .clone_repo(&call(), fixture.remote_url(), &app)
+        .unwrap();
     let remote_after = fixture.commit_and_push("README.md", "remote", "remote", &backend);
     let local = commit_file(
         &app,
@@ -96,6 +106,7 @@ fn member_rejection_leaves_selected_root_remote_unchanged() {
 
     let response = handle_push(
         &backend,
+        &call(),
         temp.path(),
         crate::PushRequest {
             meta: request_meta_with_workspace(),
@@ -187,6 +198,7 @@ fn root_only_push_requires_the_committed_locks_member_objects() {
         };
         let refused = handle_push(
             &backend,
+            &call(),
             temp.path(),
             request.clone(),
             "op_missing_dependency",
@@ -205,7 +217,12 @@ fn root_only_push_requires_the_committed_locks_member_objects() {
             .unwrap();
         let unrelated = commit_file(&app, "README.md", "unrelated", "unrelated", &[]).unwrap();
         backend
-            .push(&app, "origin", "refs/heads/unrelated:refs/heads/main")
+            .push(
+                &call(),
+                &app,
+                "origin",
+                "refs/heads/unrelated:refs/heads/main",
+            )
             .unwrap();
         write_pull_fixture(
             temp.path(),
@@ -218,6 +235,7 @@ fn root_only_push_requires_the_committed_locks_member_objects() {
         );
         let still_refused = handle_push(
             &backend,
+            &call(),
             temp.path(),
             request.clone(),
             "op_committed_dependency",
@@ -229,10 +247,21 @@ fn root_only_push_requires_the_committed_locks_member_objects() {
         );
         assert_eq!(read_repo_ref(&root_remote, "refs/heads/main"), None);
         backend
-            .push(&app, "origin", &format!("+{member_commit}:refs/heads/main"))
+            .push(
+                &call(),
+                &app,
+                "origin",
+                &format!("+{member_commit}:refs/heads/main"),
+            )
             .unwrap();
-        let accepted =
-            handle_push(&backend, temp.path(), request, "op_published_dependency").unwrap();
+        let accepted = handle_push(
+            &backend,
+            &call(),
+            temp.path(),
+            request,
+            "op_published_dependency",
+        )
+        .unwrap();
         assert_eq!(
             accepted.response.members.single().status,
             crate::MemberStatus::Ok
@@ -262,7 +291,14 @@ pub(crate) fn push_selected_member_to_local_bare_remote_succeeds() {
         vec![("mem_app", "repos/app", remote.to_str().unwrap(), &commit)],
     );
 
-    let response = handle_push(&backend, temp.path(), push_request(None, None), "op_push").unwrap();
+    let response = handle_push(
+        &backend,
+        &call(),
+        temp.path(),
+        push_request(None, None),
+        "op_push",
+    )
+    .unwrap();
     let observations = response.response.meta.transport.as_ref().unwrap();
     assert_eq!(observations.len(), 2);
     assert!(
@@ -299,6 +335,7 @@ pub(crate) fn push_includes_workspace_root_by_default() {
 
     let response = handle_push(
         &backend,
+        &call(),
         temp.path(),
         crate::PushRequest {
             meta: request_meta_with_workspace(),
@@ -341,6 +378,7 @@ pub(crate) fn push_honors_request_remote_and_refspec() {
 
     let response = handle_push(
         &backend,
+        &call(),
         temp.path(),
         push_request_explicit(
             Some("publish"),
@@ -371,7 +409,14 @@ pub(crate) fn push_local_only_member_without_remote_fails_or_skips_by_policy() {
     )
     .unwrap();
 
-    let failed = handle_push(&backend, temp.path(), push_request(None, None), "op_push").unwrap();
+    let failed = handle_push(
+        &backend,
+        &call(),
+        temp.path(),
+        push_request(None, None),
+        "op_push",
+    )
+    .unwrap();
     assert_eq!(
         failed.response.meta.aggregate_status,
         crate::AggregateStatus::Rejected
@@ -394,6 +439,7 @@ pub(crate) fn push_local_only_member_without_remote_fails_or_skips_by_policy() {
 
     let skipped = handle_push(
         &backend,
+        &call(),
         temp.path(),
         push_request(Some(crate::UnsupportedMemberBehavior::Skip), None),
         "op_push",
@@ -417,7 +463,11 @@ pub(crate) fn push_remote_rejection_is_reported_per_member() {
     let fixture = RemoteFixture::new("push-reject-source");
     let first = fixture.commit_and_push("README.md", "one", "initial", &backend);
     backend
-        .clone_repo(fixture.remote_url(), &temp.path().join("repos/app"))
+        .clone_repo(
+            &call(),
+            fixture.remote_url(),
+            &temp.path().join("repos/app"),
+        )
         .unwrap();
     let remote_second = fixture.commit_and_push("README.md", "two", "second", &backend);
     let first_oid = git2::Oid::from_str(&first).unwrap();
@@ -434,7 +484,14 @@ pub(crate) fn push_remote_rejection_is_reported_per_member() {
         vec![("mem_app", "repos/app", fixture.remote_url(), &local)],
     );
 
-    let response = handle_push(&backend, temp.path(), push_request(None, None), "op_push").unwrap();
+    let response = handle_push(
+        &backend,
+        &call(),
+        temp.path(),
+        push_request(None, None),
+        "op_push",
+    )
+    .unwrap();
 
     assert_eq!(
         response.response.meta.aggregate_status,
@@ -477,7 +534,14 @@ pub(crate) fn push_rejects_whole_batch_when_a_member_fails_preflight() {
         ],
     );
 
-    let response = handle_push(&backend, temp.path(), push_request(None, None), "op_push").unwrap();
+    let response = handle_push(
+        &backend,
+        &call(),
+        temp.path(),
+        push_request(None, None),
+        "op_push",
+    )
+    .unwrap();
 
     assert_eq!(
         response.response.meta.aggregate_status,
@@ -646,7 +710,12 @@ impl RemoteFixture {
         let parents = parent.into_iter().collect::<Vec<_>>();
         let commit = commit_file(&self.source, relative_path, content, message, &parents).unwrap();
         backend
-            .push(&self.source, "origin", "refs/heads/main:refs/heads/main")
+            .push(
+                &call(),
+                &self.source,
+                "origin",
+                "refs/heads/main:refs/heads/main",
+            )
             .unwrap();
         commit
     }
@@ -681,6 +750,7 @@ fn root_push_freezes_source_before_transfer_events() {
         .commit;
     let response = handle_push_with_events(
         &backend,
+        &call(),
         temp.path(),
         crate::PushRequest {
             meta: crate::RequestMeta {
@@ -747,6 +817,7 @@ fn root_publication_refuses_unimplemented_source_availability_contracts() {
             .unwrap();
         let response = handle_push(
             &backend,
+            &call(),
             temp.path(),
             crate::PushRequest {
                 meta: crate::RequestMeta {
@@ -797,7 +868,9 @@ fn root_dependency_identity_is_checked_before_member_publication() {
         let fixture = RemoteFixture::new("push-dependency-identity-member");
         let initial = fixture.commit_and_push("README.md", "one", "initial", &backend);
         let app = temp.path().join("repos/app");
-        backend.clone_repo(fixture.remote_url(), &app).unwrap();
+        backend
+            .clone_repo(&call(), fixture.remote_url(), &app)
+            .unwrap();
         let local = commit_file(
             &app,
             "README.md",
@@ -832,6 +905,7 @@ fn root_dependency_identity_is_checked_before_member_publication() {
         backend.commit(temp.path(), "lock", false).unwrap();
         let response = handle_push(
             &backend,
+            &call(),
             temp.path(),
             crate::PushRequest {
                 meta: request_meta_with_workspace(),
@@ -886,6 +960,7 @@ fn a_remote_identity_for_an_https_read_url_refuses_before_any_transfer() {
         std::fs::write(&key, "fixture: this key must never be offered").unwrap();
         let response = handle_push(
             &backend,
+            &call(),
             temp.path(),
             crate::PushRequest {
                 meta: crate::RequestMeta {
@@ -949,7 +1024,9 @@ fn member_push_freezes_source_and_destination_before_transfer_events() {
     let fixture = RemoteFixture::new("push-captured-destination");
     fixture.commit_and_push("README.md", "initial", "initial", &backend);
     let app = temp.path().join("repos/app");
-    backend.clone_repo(fixture.remote_url(), &app).unwrap();
+    backend
+        .clone_repo(&call(), fixture.remote_url(), &app)
+        .unwrap();
     set_identity(&app);
     std::fs::write(app.join("ready.txt"), "ready").unwrap();
     backend.stage_paths(&app, &["ready.txt"]).unwrap();
@@ -962,6 +1039,7 @@ fn member_push_freezes_source_and_destination_before_transfer_events() {
     init_bare_main(&other);
     let response = handle_push_with_events(
         &backend,
+        &call(),
         temp.path(),
         push_request(None, None),
         "push",
@@ -1001,24 +1079,36 @@ fn root_rejection_preserves_member_publication_and_root_retry_is_cloneable() {
     backend.stage_paths(temp.path(), &["gwz.conf"]).unwrap();
     backend.commit(temp.path(), "base", false).unwrap();
     backend
-        .push(temp.path(), "origin", "refs/heads/main:refs/heads/main")
+        .push(
+            &call(),
+            temp.path(),
+            "origin",
+            "refs/heads/main:refs/heads/main",
+        )
         .unwrap();
     let worker = temp.path().join("root-worker");
     backend
-        .clone_repo(root_remote.to_str().unwrap(), &worker)
+        .clone_repo(&call(), root_remote.to_str().unwrap(), &worker)
         .unwrap();
     set_identity(&worker);
     std::fs::write(worker.join("other.txt"), "other").unwrap();
     backend.stage_paths(&worker, &["other.txt"]).unwrap();
     let remote_root = backend.commit(&worker, "other", false).unwrap().commit;
     backend
-        .push(&worker, "origin", "refs/heads/main:refs/heads/main")
+        .push(
+            &call(),
+            &worker,
+            "origin",
+            "refs/heads/main:refs/heads/main",
+        )
         .unwrap();
 
     let fixture = RemoteFixture::new("retry-member");
     fixture.commit_and_push("README.md", "base", "base", &backend);
     let app = temp.path().join("repos/app");
-    backend.clone_repo(fixture.remote_url(), &app).unwrap();
+    backend
+        .clone_repo(&call(), fixture.remote_url(), &app)
+        .unwrap();
     set_identity(&app);
     std::fs::write(app.join("next.txt"), "next").unwrap();
     backend.stage_paths(&app, &["next.txt"]).unwrap();
@@ -1031,6 +1121,7 @@ fn root_rejection_preserves_member_publication_and_root_retry_is_cloneable() {
     let root_commit = backend.commit(temp.path(), "lock", false).unwrap().commit;
     let response = handle_push(
         &backend,
+        &call(),
         temp.path(),
         crate::PushRequest {
             meta: request_meta_with_workspace(),
@@ -1071,6 +1162,7 @@ fn root_rejection_preserves_member_publication_and_root_retry_is_cloneable() {
     );
     let retry = handle_push(
         &backend,
+        &call(),
         temp.path(),
         crate::PushRequest {
             meta: crate::RequestMeta {
@@ -1098,6 +1190,7 @@ fn root_rejection_preserves_member_publication_and_root_retry_is_cloneable() {
     let fresh = temp.path().join("fresh-clone");
     handle_clone_workspace(
         &backend,
+        &call(),
         request_meta(),
         root_remote.to_str().unwrap(),
         fresh.to_str().unwrap(),
@@ -1129,7 +1222,11 @@ fn a_push_with_nothing_changed_since_the_last_push_makes_no_connections() {
     let fixture = RemoteFixture::new("push-nothing-changed-member");
     let commit = fixture.commit_and_push("README.md", "one", "initial", &backend);
     backend
-        .clone_repo(fixture.remote_url(), &temp.path().join("repos/app"))
+        .clone_repo(
+            &call(),
+            fixture.remote_url(),
+            &temp.path().join("repos/app"),
+        )
         .unwrap();
     write_pull_fixture(
         temp.path(),
@@ -1143,8 +1240,8 @@ fn a_push_with_nothing_changed_since_the_last_push_makes_no_connections() {
         ..Default::default()
     };
 
-    let first = handle_push(&backend, temp.path(), request.clone(), "first").unwrap();
-    let second = handle_push(&backend, temp.path(), request, "second").unwrap();
+    let first = handle_push(&backend, &call(), temp.path(), request.clone(), "first").unwrap();
+    let second = handle_push(&backend, &call(), temp.path(), request, "second").unwrap();
 
     let rows = |response: &crate::PushResponse| {
         response

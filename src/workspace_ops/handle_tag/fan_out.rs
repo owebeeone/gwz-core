@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::git::{GitBackend, git_host};
-use crate::model::{ModelError, ModelResult};
+use crate::model::{ErrorCode, ModelError, ModelResult};
 use crate::operation::{par_map_per_host, resolve_jobs, resolve_per_host};
 
 /// One repository to contact, the host that counts against the per-host limit,
@@ -33,13 +33,25 @@ impl<W> Target<W> {
     }
 }
 
+/// How a message names a repository of the workspace.
+pub(super) fn name(root: &Path, path: &Path) -> String {
+    let relative = path.strip_prefix(root).unwrap_or(path);
+    if relative.as_os_str().is_empty() {
+        "@root".to_owned()
+    } else {
+        relative.to_string_lossy().replace('\\', "/")
+    }
+}
+
 /// Run `contact` on every target and return the answers in target order. Every
 /// target is tried. If any fail, the error has the first failure's code and
-/// names each failed repository with its reason, in target order.
+/// names each failed repository with its reason, in target order; a cancel has
+/// its own code whatever failed first. The others are added to `done`.
 pub(super) fn each<W, R, F>(
     request: &crate::TagRequest,
     root: &Path,
     targets: Vec<Target<W>>,
+    done: &mut Vec<String>,
     contact: F,
 ) -> ModelResult<Vec<R>>
 where
@@ -61,20 +73,21 @@ where
     let mut answers = Vec::new();
     let mut failure: Option<ModelError> = None;
     for (path, outcome) in outcomes {
+        let name = name(root, &path);
         match outcome {
-            Ok(answer) => answers.push(answer),
+            Ok(answer) => {
+                answers.push(answer);
+                done.push(name);
+            }
             Err(error) => {
-                let relative = path.strip_prefix(root).unwrap_or(&path);
-                let name = if relative.as_os_str().is_empty() {
-                    "@root".to_owned()
-                } else {
-                    relative.to_string_lossy().replace('\\', "/")
-                };
                 let line = format!("{name}: {}", error.message);
                 match &mut failure {
                     Some(first) => {
                         first.message.push_str("; ");
                         first.message.push_str(&line);
+                        if error.code == ErrorCode::Cancelled {
+                            first.code = error.code;
+                        }
                     }
                     None => failure = Some(ModelError::new(error.code, line)),
                 }
@@ -84,5 +97,11 @@ where
     match failure {
         Some(error) => Err(error),
         None => Ok(answers),
+    }
+}
+
+cfg_if::cfg_if! {
+    if #[cfg(test)] {
+        mod tests;
     }
 }

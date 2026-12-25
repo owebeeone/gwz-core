@@ -1,3 +1,6 @@
+use crate::git::CallContext;
+use crate::git::RemoteGit;
+use crate::test_backend::call;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -619,38 +622,10 @@ impl GitBackend for TrackingBackend {
         Ok(())
     }
 
-    fn tag_fetch(&self, _path: &Path, remote: &str) -> ModelResult<crate::git::GitFetchResult> {
-        Ok(crate::git::GitFetchResult {
-            remote: remote.to_owned(),
-        })
-    }
-
     fn create_repo(&self, path: &Path) -> ModelResult<crate::git::GitCreateResult> {
         Ok(crate::git::GitCreateResult {
             path: path.to_path_buf(),
         })
-    }
-
-    fn clone_repo(&self, url: &str, path: &Path) -> ModelResult<crate::git::GitCloneResult> {
-        let _ = url;
-        Ok(crate::git::GitCloneResult {
-            path: path.to_path_buf(),
-            head: self.head(path)?,
-        })
-    }
-
-    fn fetch(&self, _path: &Path, remote: &str) -> ModelResult<crate::git::GitFetchResult> {
-        self.fetch.run();
-        Ok(crate::git::GitFetchResult {
-            remote: remote.to_owned(),
-        })
-    }
-
-    fn ls_remote(&self, _path: &Path, _remote: &str) -> ModelResult<Vec<crate::git::GitRemoteRef>> {
-        Ok(vec![crate::git::GitRemoteRef {
-            name: "refs/heads/main".to_owned(),
-            target: TEST_COMMIT.to_owned(),
-        }])
     }
 
     fn fast_forward(
@@ -822,143 +797,6 @@ impl GitBackend for TrackingBackend {
         })
     }
 
-    fn push(
-        &self,
-        _path: &Path,
-        remote: &str,
-        refspec: &str,
-    ) -> ModelResult<crate::git::GitPushResult> {
-        self.push.run();
-        Ok(crate::git::GitPushResult {
-            remote: remote.to_owned(),
-            refspec: refspec.to_owned(),
-        })
-    }
-
-    fn prepare_push(
-        &self,
-        path: &Path,
-        remote: &str,
-        refspec: &str,
-    ) -> ModelResult<crate::git::GitPreparedPush> {
-        let Some(repository) = self.configured(path) else {
-            return Ok(crate::git::GitPreparedPush {
-                remote: remote.to_owned(),
-                url: format!(
-                    "ssh://{}.invalid/repo.git",
-                    path.file_name().unwrap().to_string_lossy()
-                ),
-                refspecs: vec![refspec.to_owned()],
-            });
-        };
-        let configured = repository
-            .remotes
-            .iter()
-            .find(|configured| configured.name == remote)
-            .ok_or_else(|| {
-                ModelError::new(
-                    ErrorCode::MissingRemote,
-                    format!("missing remote '{remote}'"),
-                )
-            })?;
-        let url = configured
-            .push_url
-            .clone()
-            .or_else(|| configured.url.clone())
-            .ok_or_else(|| {
-                ModelError::new(ErrorCode::MissingRemote, "remote has no destination URL")
-            })?;
-        // Capture the source as an object id, as `Git2Backend` does. The double
-        // models explicit `refs/` destinations only.
-        let prefix = if refspec.starts_with('+') || repository.forced_pushes {
-            "+"
-        } else {
-            ""
-        };
-        let plain = refspec.strip_prefix('+').unwrap_or(refspec);
-        let (source, destination) = plain.split_once(':').unwrap_or((plain, plain));
-        let object = if source.is_empty() {
-            Some(String::new())
-        } else {
-            resolve(&repository, source)
-        };
-        match object {
-            Some(object) if destination.starts_with("refs/") => Ok(crate::git::GitPreparedPush {
-                remote: remote.to_owned(),
-                url,
-                refspecs: vec![format!("{prefix}{object}:{destination}")],
-            }),
-            _ => Err(ModelError::new(
-                ErrorCode::InvalidRequest,
-                "push refspec cannot resolve to concrete source objects and destination refs",
-            )),
-        }
-    }
-
-    fn ls_remote_url(
-        &self,
-        path: &Path,
-        url: &str,
-        remote: &str,
-        identity_repo: Option<&Path>,
-    ) -> ModelResult<Vec<crate::git::GitRemoteRef>> {
-        let after_push = {
-            let mut model = self.model();
-            let after_push = model
-                .calls
-                .iter()
-                .any(|call| matches!(call, RemoteCall::Push { .. }));
-            model.calls.push(RemoteCall::Read {
-                path: path.to_path_buf(),
-                url: url.to_owned(),
-                remote: remote.to_owned(),
-                identity_repo: identity_repo.map(Path::to_path_buf),
-            });
-            after_push
-        };
-        if after_push {
-            self.post_push_read.run();
-        } else {
-            self.read.run();
-        }
-        let (failure, served) = {
-            let model = self.model();
-            (
-                model.failing_reads.get(url).cloned(),
-                model.store(url).cloned(),
-            )
-        };
-        if let Some(detail) = failure {
-            return Err(ModelError::new(ErrorCode::GitCommandFailed, detail));
-        }
-        match served {
-            Some(refs) => Ok(refs
-                .into_iter()
-                .map(|(name, target)| crate::git::GitRemoteRef { name, target })
-                .collect()),
-            None => self.ls_remote(path, remote),
-        }
-    }
-
-    fn push_prepared(
-        &self,
-        path: &Path,
-        plan: &crate::git::GitPreparedPush,
-    ) -> ModelResult<crate::git::GitPushResult> {
-        self.model().calls.push(RemoteCall::Push {
-            path: path.to_path_buf(),
-            remote: plan.remote.clone(),
-            url: plan.url.clone(),
-            refspecs: plan.refspecs.clone(),
-        });
-        self.push.run();
-        self.model().accept_push(&plan.url, &plan.refspecs)?;
-        Ok(crate::git::GitPushResult {
-            remote: plan.remote.clone(),
-            refspec: plan.refspecs.first().cloned().unwrap_or_default(),
-        })
-    }
-
     fn last_known_ref(
         &self,
         path: &Path,
@@ -1037,5 +875,202 @@ impl GitBackend for TrackingBackend {
 
     fn is_ancestor(&self, _path: &Path, ancestor: &str, descendant: &str) -> ModelResult<bool> {
         self.model().is_ancestor(ancestor, descendant)
+    }
+}
+
+impl RemoteGit for TrackingBackend {
+    fn read_remote_file(
+        &self,
+        _call: &CallContext,
+        _url: &str,
+        _remote: &str,
+        _relative_path: &str,
+    ) -> ModelResult<Option<Vec<u8>>> {
+        Err(ModelError::new(
+            ErrorCode::UnsupportedOperation,
+            "read_remote_file is not supported by this transfer spy",
+        ))
+    }
+    fn tag_fetch(
+        &self,
+        _call: &CallContext,
+        _path: &Path,
+        remote: &str,
+    ) -> ModelResult<crate::git::GitFetchResult> {
+        Ok(crate::git::GitFetchResult {
+            remote: remote.to_owned(),
+        })
+    }
+    fn clone_repo_named(
+        &self,
+        _call: &CallContext,
+        _url: &str,
+        path: &Path,
+        _remote: &str,
+        _progress: &dyn Fn(crate::GitTransferProgress),
+    ) -> ModelResult<crate::git::GitCloneResult> {
+        Ok(crate::git::GitCloneResult {
+            path: path.to_path_buf(),
+            head: self.head(path)?,
+        })
+    }
+    fn fetch(
+        &self,
+        _call: &CallContext,
+        _path: &Path,
+        remote: &str,
+    ) -> ModelResult<crate::git::GitFetchResult> {
+        self.fetch.run();
+        Ok(crate::git::GitFetchResult {
+            remote: remote.to_owned(),
+        })
+    }
+    fn ls_remote(
+        &self,
+        _call: &CallContext,
+        _path: &Path,
+        _remote: &str,
+    ) -> ModelResult<Vec<crate::git::GitRemoteRef>> {
+        Ok(vec![crate::git::GitRemoteRef {
+            name: "refs/heads/main".to_owned(),
+            target: TEST_COMMIT.to_owned(),
+        }])
+    }
+    fn push(
+        &self,
+        _call: &CallContext,
+        _path: &Path,
+        remote: &str,
+        refspec: &str,
+    ) -> ModelResult<crate::git::GitPushResult> {
+        self.push.run();
+        Ok(crate::git::GitPushResult {
+            remote: remote.to_owned(),
+            refspec: refspec.to_owned(),
+        })
+    }
+    fn prepare_push(
+        &self,
+        _call: &CallContext,
+        path: &Path,
+        remote: &str,
+        refspec: &str,
+    ) -> ModelResult<crate::git::GitPreparedPush> {
+        let Some(repository) = self.configured(path) else {
+            return Ok(crate::git::GitPreparedPush {
+                remote: remote.to_owned(),
+                url: format!(
+                    "ssh://{}.invalid/repo.git",
+                    path.file_name().unwrap().to_string_lossy()
+                ),
+                refspecs: vec![refspec.to_owned()],
+            });
+        };
+        let configured = repository
+            .remotes
+            .iter()
+            .find(|configured| configured.name == remote)
+            .ok_or_else(|| {
+                ModelError::new(
+                    ErrorCode::MissingRemote,
+                    format!("missing remote '{remote}'"),
+                )
+            })?;
+        let url = configured
+            .push_url
+            .clone()
+            .or_else(|| configured.url.clone())
+            .ok_or_else(|| {
+                ModelError::new(ErrorCode::MissingRemote, "remote has no destination URL")
+            })?;
+        // Capture the source as an object id, as `Git2Backend` does. The double
+        // models explicit `refs/` destinations only.
+        let prefix = if refspec.starts_with('+') || repository.forced_pushes {
+            "+"
+        } else {
+            ""
+        };
+        let plain = refspec.strip_prefix('+').unwrap_or(refspec);
+        let (source, destination) = plain.split_once(':').unwrap_or((plain, plain));
+        let object = if source.is_empty() {
+            Some(String::new())
+        } else {
+            resolve(&repository, source)
+        };
+        match object {
+            Some(object) if destination.starts_with("refs/") => Ok(crate::git::GitPreparedPush {
+                remote: remote.to_owned(),
+                url,
+                refspecs: vec![format!("{prefix}{object}:{destination}")],
+            }),
+            _ => Err(ModelError::new(
+                ErrorCode::InvalidRequest,
+                "push refspec cannot resolve to concrete source objects and destination refs",
+            )),
+        }
+    }
+    fn ls_remote_url(
+        &self,
+        _call: &CallContext,
+        path: &Path,
+        url: &str,
+        remote: &str,
+        identity_repo: Option<&Path>,
+    ) -> ModelResult<Vec<crate::git::GitRemoteRef>> {
+        let after_push = {
+            let mut model = self.model();
+            let after_push = model
+                .calls
+                .iter()
+                .any(|call| matches!(call, RemoteCall::Push { .. }));
+            model.calls.push(RemoteCall::Read {
+                path: path.to_path_buf(),
+                url: url.to_owned(),
+                remote: remote.to_owned(),
+                identity_repo: identity_repo.map(Path::to_path_buf),
+            });
+            after_push
+        };
+        if after_push {
+            self.post_push_read.run();
+        } else {
+            self.read.run();
+        }
+        let (failure, served) = {
+            let model = self.model();
+            (
+                model.failing_reads.get(url).cloned(),
+                model.store(url).cloned(),
+            )
+        };
+        if let Some(detail) = failure {
+            return Err(ModelError::new(ErrorCode::GitCommandFailed, detail));
+        }
+        match served {
+            Some(refs) => Ok(refs
+                .into_iter()
+                .map(|(name, target)| crate::git::GitRemoteRef { name, target })
+                .collect()),
+            None => self.ls_remote(&call(), path, remote),
+        }
+    }
+    fn push_prepared(
+        &self,
+        _call: &CallContext,
+        path: &Path,
+        plan: &crate::git::GitPreparedPush,
+    ) -> ModelResult<crate::git::GitPushResult> {
+        self.model().calls.push(RemoteCall::Push {
+            path: path.to_path_buf(),
+            remote: plan.remote.clone(),
+            url: plan.url.clone(),
+            refspecs: plan.refspecs.clone(),
+        });
+        self.push.run();
+        self.model().accept_push(&plan.url, &plan.refspecs)?;
+        Ok(crate::git::GitPushResult {
+            remote: plan.remote.clone(),
+            refspec: plan.refspecs.first().cloned().unwrap_or_default(),
+        })
     }
 }

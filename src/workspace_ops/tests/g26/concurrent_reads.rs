@@ -4,6 +4,7 @@
 //! refusals and the failure aggregation are those of reads made in turn, and a
 //! destination is read once however many targets need it.
 use super::*;
+use crate::test_backend::call;
 
 /// `app` on a second host, committed and configured at this URL.
 const APP_URL: &str = APP_UNKNOWN_HOST_SSH;
@@ -228,6 +229,7 @@ impl PublicationFixture {
         handle_push_with_events_in(
             &world.context(),
             &self.backend,
+            &call(),
             &self.root,
             crate::PushRequest {
                 meta: crate::RequestMeta {

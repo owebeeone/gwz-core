@@ -1,8 +1,9 @@
 //! gwz 1.0.19 hotfix, remediation round 2 rows: one per finding of the round-2 Code
 //! (R2-Fn) and State (S2-Fn) reviews, same fixture as the parent rows.
+use crate::git::RemoteGit;
 use std::fs;
 
-use crate::git::{Git2Backend, GitBackend};
+use crate::git::Git2Backend;
 use crate::model::ErrorCode;
 
 use super::round1::{commit_change, push_root_commit};
@@ -71,7 +72,12 @@ fn row21_rebase_refuses_an_untracked_file_in_the_way_of_a_replayed_commit() {
     let source = ws._member_fixture.source.clone();
     commit_change(&source, &[("remote-two.txt", "r2\n")], &[], "remote two");
     backend
-        .push(&source, "origin", "refs/heads/main:refs/heads/main")
+        .push(
+            &call(),
+            &source,
+            "origin",
+            "refs/heads/main:refs/heads/main",
+        )
         .unwrap();
     commit_change(&ws.member, &[("x.txt", "x\n")], &[], "add x");
     ws.member_before = commit_change(&ws.member, &[], &["x.txt"], "drop x");
@@ -115,7 +121,12 @@ fn row22_case_variant_directory_becoming_a_file_keeps_untracked_content() {
     ws.member_before = ws.member_after.clone();
     ws.member_after = commit_change(&source, &[("conf", "file\n")], &["Conf"], "conf is a file");
     Git2Backend::new()
-        .push(&source, "origin", "refs/heads/main:refs/heads/main")
+        .push(
+            &call(),
+            &source,
+            "origin",
+            "refs/heads/main:refs/heads/main",
+        )
         .unwrap();
     ws.root_before = ws.root_after.clone();
     ws.root_after = push_root_commit(&ws, "peer-case", "root-case.txt");

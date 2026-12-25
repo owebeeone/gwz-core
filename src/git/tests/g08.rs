@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_backend::{CloneRepo as _, call};
 
 // The CLI-backed commit primitive (WS6) and SSH fail-fast behavior.
 
@@ -31,16 +32,18 @@ fn prepared_push_preserves_wildcards_annotated_tags_shorthand_and_deletion() {
         )
         .unwrap();
     let plan = backend
-        .prepare_push(&path, "origin", "+refs/tags/*:refs/tags/*")
+        .prepare_push(&call(), &path, "origin", "+refs/tags/*:refs/tags/*")
         .unwrap();
     assert_eq!(plan.refspecs, vec![format!("+{tag}:refs/tags/release")]);
     repo.tag_lightweight("later", &object, false).unwrap();
-    backend.push_prepared(&path, &plan).unwrap();
+    backend.push_prepared(&call(), &path, &plan).unwrap();
     assert_eq!(remote_repo.refname_to_id("refs/tags/release").unwrap(), tag);
     assert!(remote_repo.find_reference("refs/tags/later").is_err());
-    let plan = backend.prepare_push(&path, "origin", &branch).unwrap();
+    let plan = backend
+        .prepare_push(&call(), &path, "origin", &branch)
+        .unwrap();
     assert_eq!(plan.refspecs, vec![format!("{commit}:refs/heads/{branch}")]);
-    backend.push_prepared(&path, &plan).unwrap();
+    backend.push_prepared(&call(), &path, &plan).unwrap();
     assert_eq!(
         repo.refname_to_id(&format!("refs/remotes/origin/{branch}"))
             .unwrap()
@@ -48,11 +51,13 @@ fn prepared_push_preserves_wildcards_annotated_tags_shorthand_and_deletion() {
         commit,
         "an unchanged configured destination retains ordinary tracking updates"
     );
-    let plan = backend.prepare_push(&path, "origin", ":release").unwrap();
+    let plan = backend
+        .prepare_push(&call(), &path, "origin", ":release")
+        .unwrap();
     assert_eq!(plan.refspecs, vec![":refs/tags/release"]);
-    backend.push_prepared(&path, &plan).unwrap();
+    backend.push_prepared(&call(), &path, &plan).unwrap();
     assert!(remote_repo.find_reference("refs/tags/release").is_err());
-    let plan = backend.prepare_push(&path, "origin", ":").unwrap();
+    let plan = backend.prepare_push(&call(), &path, "origin", ":").unwrap();
     assert_eq!(plan.refspecs, vec![format!("{commit}:refs/heads/{branch}")]);
 }
 
@@ -108,6 +113,7 @@ fn ssh_credential_callback_gives_up_after_one_agent_attempt() {
     // offer the agent once, then return an error — never re-offer it (which would loop).
     let mut attempts = 0u32;
     let first = remote_credential(
+        &call(),
         "ssh://git@example.invalid/x.git",
         Some("git"),
         git2::CredentialType::SSH_KEY,
@@ -116,6 +122,7 @@ fn ssh_credential_callback_gives_up_after_one_agent_attempt() {
     );
     assert!(first.is_ok(), "first ssh-key request offers the agent");
     let second = remote_credential(
+        &call(),
         "ssh://git@example.invalid/x.git",
         Some("git"),
         git2::CredentialType::SSH_KEY,
@@ -129,6 +136,7 @@ fn ssh_credential_callback_gives_up_after_one_agent_attempt() {
     // The username-negotiation phase must not consume an ssh attempt.
     let mut username_attempts = 0u32;
     let _ = remote_credential(
+        &call(),
         "ssh://git@example.invalid/x.git",
         None,
         git2::CredentialType::USERNAME,
@@ -168,7 +176,7 @@ fn ssh_clone_times_out_instead_of_hanging() {
 
     let url = format!("ssh://git@127.0.0.1:{port}/x.git");
     let start = Instant::now();
-    let result = Git2Backend::new().clone_repo(&url, &temp.path().join("clone"));
+    let result = Git2Backend::new().clone_repo(&call(), &url, &temp.path().join("clone"));
     let elapsed = start.elapsed();
     assert!(
         result.is_err(),
@@ -212,7 +220,7 @@ fn named_push_reports_server_hook_rejection() {
         )
         .unwrap();
     let error = backend
-        .push(&source, "origin", "HEAD:refs/heads/main")
+        .push(&call(), &source, "origin", "HEAD:refs/heads/main")
         .unwrap_err();
     assert_eq!(
         error.code,
@@ -223,7 +231,7 @@ fn named_push_reports_server_hook_rejection() {
     assert!(remote.find_reference("refs/heads/main").is_err());
     std::fs::remove_file(hook).unwrap();
     backend
-        .push(&source, "origin", "HEAD:refs/heads/main")
+        .push(&call(), &source, "origin", "HEAD:refs/heads/main")
         .unwrap();
     assert_eq!(
         remote.find_reference("refs/heads/main").unwrap().target(),

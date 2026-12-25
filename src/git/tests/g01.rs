@@ -1,3 +1,4 @@
+use crate::test_backend::{CloneRepo as _, call};
 use std::fs;
 use std::path::Path;
 
@@ -400,7 +401,7 @@ pub(crate) fn clones_local_repo_and_rejects_non_empty_targets_before_mutation() 
 
     let clone_path = temp.path().join("clone");
     backend
-        .clone_repo(source_path.to_str().unwrap(), &clone_path)
+        .clone_repo(&call(), source_path.to_str().unwrap(), &clone_path)
         .unwrap();
     assert!(backend.is_repository(&clone_path).unwrap());
     assert!(clone_path.join("README.md").is_file());
@@ -409,7 +410,7 @@ pub(crate) fn clones_local_repo_and_rejects_non_empty_targets_before_mutation() 
     fs::create_dir_all(&blocked_path).unwrap();
     fs::write(blocked_path.join("keep.txt"), "keep").unwrap();
     let err = backend
-        .clone_repo(source_path.to_str().unwrap(), &blocked_path)
+        .clone_repo(&call(), source_path.to_str().unwrap(), &blocked_path)
         .unwrap_err();
 
     assert_eq!(err.code, ErrorCode::PathCollision);
@@ -468,7 +469,7 @@ pub(crate) fn clone_funnel_materializes_blob_exact_and_pins_filter_neutralizatio
     // in the repo-LOCAL config, and status clean (clean-idempotence on LF).
     let clone = temp.path().join("clone");
     backend
-        .clone_repo(source.to_str().unwrap(), &clone)
+        .clone_repo(&call(), source.to_str().unwrap(), &clone)
         .unwrap();
     assert_eq!(
         fs::read(clone.join("file.txt")).unwrap(),
@@ -496,10 +497,15 @@ pub(crate) fn pushes_fetches_fast_forwards_and_checks_out_commits() {
 
     let first = commit_file(&source_path, "README.md", "one", "initial", &[]).unwrap();
     backend
-        .push(&source_path, "origin", "refs/heads/main:refs/heads/main")
+        .push(
+            &call(),
+            &source_path,
+            "origin",
+            "refs/heads/main:refs/heads/main",
+        )
         .unwrap();
     backend
-        .clone_repo(bare_path.to_str().unwrap(), &clone_path)
+        .clone_repo(&call(), bare_path.to_str().unwrap(), &clone_path)
         .unwrap();
     let cloned_head = backend.head(&clone_path).unwrap();
     assert_eq!(cloned_head.branch, Some("main".to_owned()));
@@ -517,10 +523,15 @@ pub(crate) fn pushes_fetches_fast_forwards_and_checks_out_commits() {
         .id();
     let second = commit_file(&source_path, "dev-docs/new.md", "two", "second", &[parent]).unwrap();
     backend
-        .push(&source_path, "origin", "refs/heads/main:refs/heads/main")
+        .push(
+            &call(),
+            &source_path,
+            "origin",
+            "refs/heads/main:refs/heads/main",
+        )
         .unwrap();
 
-    backend.fetch(&clone_path, "origin").unwrap();
+    backend.fetch(&call(), &clone_path, "origin").unwrap();
     backend
         .fast_forward(&clone_path, "main", "refs/remotes/origin/main")
         .unwrap();
@@ -959,16 +970,21 @@ pub(crate) fn ls_remote_lists_advertised_refs_matching_porcelain() {
         .unwrap();
     let first = commit_file(&source, "README.md", "one", "initial", &[]).unwrap();
     backend
-        .push(&source, "origin", "refs/heads/main:refs/heads/main")
+        .push(
+            &call(),
+            &source,
+            "origin",
+            "refs/heads/main:refs/heads/main",
+        )
         .unwrap();
     run_git(&source, &["tag", "v1"]);
     backend
-        .push(&source, "origin", "refs/tags/v1:refs/tags/v1")
+        .push(&call(), &source, "origin", "refs/tags/v1:refs/tags/v1")
         .unwrap();
 
     // Non-mutating: capture local refs, call ls_remote, confirm unchanged.
     let refs_before = all_local_refs(&source);
-    let refs = backend.ls_remote(&source, "origin").unwrap();
+    let refs = backend.ls_remote(&call(), &source, "origin").unwrap();
     assert_eq!(
         all_local_refs(&source),
         refs_before,
@@ -995,7 +1011,7 @@ pub(crate) fn ls_remote_rejects_missing_remote() {
     let backend = Git2Backend::new();
     let source = temp.path().join("source");
     backend.create_repo(&source).unwrap();
-    let err = backend.ls_remote(&source, "origin").unwrap_err();
+    let err = backend.ls_remote(&call(), &source, "origin").unwrap_err();
     assert_eq!(err.code, ErrorCode::MissingRemote);
 }
 

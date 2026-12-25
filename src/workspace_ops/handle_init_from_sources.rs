@@ -6,7 +6,9 @@ use crate::artifact::{
     RemoteArtifact, ResolvedMemberArtifact, WorkspaceHeader,
 };
 use crate::filesystem::FileSystem;
-use crate::git::{GitBackend, GitHeadState, MergeAuthorityBackend, git_host};
+use crate::git::{
+    CallContext, GitBackend, GitHeadState, MergeAuthorityBackend, RemoteGit, check, git_host, hear,
+};
 use crate::model::{ErrorCode, MemberId, ModelError, ModelResult, SourceId};
 use crate::operation::{
     EventEmitter, EventSink, OperationRequest, WorkspaceMutatorLock, par_map_per_host,
@@ -20,14 +22,16 @@ use super::*;
 
 pub fn handle_init_from_sources<B>(
     backend: &B,
+    call: &CallContext,
     start: &Path,
     request: crate::InitFromSourcesRequest,
     operation_id: impl Into<String>,
     events: &dyn EventSink,
 ) -> ModelResult<crate::InitFromSourcesResponse>
 where
-    B: GitBackend + MergeAuthorityBackend + Sync,
+    B: GitBackend + RemoteGit + MergeAuthorityBackend + Sync,
 {
+    let _heard = hear(call);
     let mut request = request;
     let start = invocation_start(start, &request.meta)?;
     for source in &mut request.sources {
@@ -143,6 +147,7 @@ where
             ResolvedMemberArtifact,
             crate::MemberResponse,
         );
+        let planned: Vec<_> = plans.iter().map(InitSourcePlan::planned_response).collect();
         let outcomes = par_map_per_host(
             plans,
             resolve_jobs(
@@ -161,11 +166,17 @@ where
             ),
             |plan| git_host(&plan.source.url),
             |plan| -> ModelResult<InitOutcome> {
+                check(call)?;
                 let member_root = root.join(plan.path.as_str());
                 emitter.member_started(&plan.member_id, plan.path.as_str());
-                backend.clone_repo_with_progress(&plan.source.url, &member_root, &|progress| {
-                    emitter.member_progress(&plan.member_id, plan.path.as_str(), progress)
-                })?;
+                backend.clone_repo_with_progress(
+                    call,
+                    &plan.source.url,
+                    &member_root,
+                    &|progress| {
+                        emitter.member_progress(&plan.member_id, plan.path.as_str(), progress)
+                    },
+                )?;
                 let head = backend.head(&member_root)?;
                 let status = backend.status(&member_root)?;
                 emitter.member_finished(&plan.member_id, plan.path.as_str());
@@ -208,7 +219,7 @@ where
         );
         let mut members = Vec::with_capacity(outcomes.len());
         let mut first_error = None;
-        for outcome in outcomes {
+        for (mut row, outcome) in planned.into_iter().zip(outcomes) {
             match outcome {
                 Ok((manifest_member, locked, response)) => {
                     lock.members.insert(manifest_member.id.clone(), locked);
@@ -216,13 +227,21 @@ where
                     manifest.members.push(manifest_member);
                 }
                 Err(error) => {
+                    row.status = crate::MemberStatus::Failed;
+                    row.planned = None;
+                    row.error = Some(crate::GwzError::from(
+                        &error.clone().with_member(&row.member_id, &row.member_path),
+                    ));
+                    members.push(row);
                     if first_error.is_none() {
                         first_error = Some(error);
                     }
                 }
             }
         }
-        if let Some(error) = first_error {
+        // A cancel is no failure of the batch: the workspace gets what is there.
+        let incomplete = check(call).is_err() && !manifest.members.is_empty();
+        if let Some(error) = first_error.filter(|_| !incomplete) {
             // F2/Q6 reject-partial: a source failed mid-batch. Roll back this op's
             // fresh clones and write no manifest/lock — failed = nothing changed.
             for path in &fresh_clone_paths {
@@ -234,7 +253,7 @@ where
         // CAPABILITY-FREE EXCEPTION, §10 rows `:278`/`:279`: `init-from-sources` is named on E0.2 §5.2's list, so this writer pair stays raw permanently (2026-09-02, GwzM5-8R2E-CapabilityFreeAmendment.md §3).
         artifact::write_manifest_and_lock_in(services.filesystem(), &root, &manifest, &lock)?;
         sync_workspace_boundary_in(services.filesystem(), backend, &root, &manifest, &lock)?;
-        let bootstrap = ensure_workspace_bootstrap_files_in(
+        let mut bootstrap = ensure_workspace_bootstrap_files_in(
             services.filesystem(),
             backend,
             &root,
@@ -243,7 +262,12 @@ where
         )?;
         emitter.operation_finished();
 
-        let mut response = response_envelope(context, crate::AggregateStatus::Ok, members);
+        let aggregate = materialize_aggregate(&members);
+        if aggregate != crate::AggregateStatus::Ok {
+            let note = "the workspace is incomplete; add the other sources with gwz repo clone";
+            bootstrap.notes.push(note.to_owned());
+        }
+        let mut response = response_envelope(context, aggregate, members);
         // Carry a declined `.claude/settings.json` merge out through the normal channel.
         if !bootstrap.notes.is_empty() {
             response.meta.message = Some(bootstrap.notes.join("; "));

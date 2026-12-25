@@ -1,4 +1,6 @@
+use crate::git::RemoteGit;
 use crate::git::{Git2Backend, GitBackend};
+use crate::test_backend::call;
 
 use super::*;
 
@@ -36,7 +38,7 @@ fn remote_tag_operations_refuse_unused_identity_overrides() {
                 private_key_path: key.to_str().unwrap().into(),
             }],
         });
-        let result = handle_tag(&backend, temp.path(), request, "tag");
+        let result = handle_tag(&backend, &call(), temp.path(), request, "tag");
         assert_eq!(read_repo_ref(&remote, "refs/tags/v1"), None, "{op:?}");
         assert_eq!(
             result.unwrap_err().code,
@@ -112,9 +114,16 @@ fn root_tag_create_list_push_and_delete_use_root_selection() {
     });
     let mut dry = request.clone();
     dry.meta.dry_run = Some(true);
-    handle_tag(&backend, temp.path(), dry, "root-tag-dry").unwrap();
+    handle_tag(&backend, &call(), temp.path(), dry, "root-tag-dry").unwrap();
     assert!(backend.tag_list(temp.path()).unwrap().is_empty());
-    handle_tag(&backend, temp.path(), request.clone(), "op_tag_root").unwrap();
+    handle_tag(
+        &backend,
+        &call(),
+        temp.path(),
+        request.clone(),
+        "op_tag_root",
+    )
+    .unwrap();
     assert!(
         backend
             .tag_list(temp.path())
@@ -122,14 +131,29 @@ fn root_tag_create_list_push_and_delete_use_root_selection() {
             .contains(&"v-root".into())
     );
     request.op = crate::TagOp::List;
-    handle_tag(&backend, temp.path(), request.clone(), "op_list_root").unwrap();
+    handle_tag(
+        &backend,
+        &call(),
+        temp.path(),
+        request.clone(),
+        "op_list_root",
+    )
+    .unwrap();
     request.op = crate::TagOp::Push;
-    handle_tag(&backend, temp.path(), request.clone(), "op_push_root_tag").unwrap();
+    handle_tag(
+        &backend,
+        &call(),
+        temp.path(),
+        request.clone(),
+        "op_push_root_tag",
+    )
+    .unwrap();
     assert!(read_repo_ref(&remote, "refs/tags/v-root").is_some());
     request.op = crate::TagOp::Delete;
     request.remote = Some("origin".into());
     handle_tag(
         &backend,
+        &call(),
         temp.path(),
         request.clone(),
         "op_delete_remote_root_tag",
@@ -137,7 +161,14 @@ fn root_tag_create_list_push_and_delete_use_root_selection() {
     .unwrap();
     assert!(read_repo_ref(&remote, "refs/tags/v-root").is_none());
     request.remote = None;
-    handle_tag(&backend, temp.path(), request, "op_delete_root_tag").unwrap();
+    handle_tag(
+        &backend,
+        &call(),
+        temp.path(),
+        request,
+        "op_delete_root_tag",
+    )
+    .unwrap();
     assert!(
         !backend
             .tag_list(temp.path())
@@ -170,6 +201,7 @@ fn push_then_list_remote_then_delete_remote() {
     // Tag locally, then push to the member's origin.
     handle_tag(
         &backend,
+        &call(),
         temp.path(),
         tag_request(crate::TagOp::Create, Some("v1"), None),
         "op",
@@ -177,6 +209,7 @@ fn push_then_list_remote_then_delete_remote() {
     .unwrap();
     handle_tag(
         &backend,
+        &call(),
         temp.path(),
         tag_request(crate::TagOp::Push, Some("v1"), Some("origin")),
         "op",
@@ -184,7 +217,7 @@ fn push_then_list_remote_then_delete_remote() {
     .unwrap();
     assert!(
         backend
-            .ls_remote(&member_root, "origin")
+            .ls_remote(&call(), &member_root, "origin")
             .unwrap()
             .iter()
             .any(|r| r.name == "refs/tags/v1"),
@@ -194,6 +227,7 @@ fn push_then_list_remote_then_delete_remote() {
     // list --remote sees it with the prefix stripped.
     let listed = handle_tag(
         &backend,
+        &call(),
         temp.path(),
         tag_request(crate::TagOp::List, None, Some("origin")),
         "op",
@@ -207,6 +241,7 @@ fn push_then_list_remote_then_delete_remote() {
     // delete --remote removes it from the remote but keeps the local copy.
     handle_tag(
         &backend,
+        &call(),
         temp.path(),
         tag_request(crate::TagOp::Delete, Some("v1"), Some("origin")),
         "op",
@@ -214,7 +249,7 @@ fn push_then_list_remote_then_delete_remote() {
     .unwrap();
     assert!(
         !backend
-            .ls_remote(&member_root, "origin")
+            .ls_remote(&call(), &member_root, "origin")
             .unwrap()
             .iter()
             .any(|r| r.name == "refs/tags/v1"),
@@ -238,6 +273,7 @@ fn fetch_restores_a_tag_from_the_remote() {
 
     handle_tag(
         &backend,
+        &call(),
         temp.path(),
         tag_request(crate::TagOp::Create, Some("v1"), None),
         "op",
@@ -245,6 +281,7 @@ fn fetch_restores_a_tag_from_the_remote() {
     .unwrap();
     handle_tag(
         &backend,
+        &call(),
         temp.path(),
         tag_request(crate::TagOp::Push, Some("v1"), Some("origin")),
         "op",
@@ -254,6 +291,7 @@ fn fetch_restores_a_tag_from_the_remote() {
     // Drop the local copy, then fetch it back from the remote.
     handle_tag(
         &backend,
+        &call(),
         temp.path(),
         tag_request(crate::TagOp::Delete, Some("v1"), None),
         "op",
@@ -268,6 +306,7 @@ fn fetch_restores_a_tag_from_the_remote() {
 
     handle_tag(
         &backend,
+        &call(),
         temp.path(),
         tag_request(crate::TagOp::Fetch, None, Some("origin")),
         "op",
@@ -291,6 +330,7 @@ fn push_with_no_name_pushes_every_tag() {
 
     handle_tag(
         &backend,
+        &call(),
         temp.path(),
         tag_request(crate::TagOp::Create, Some("v1"), None),
         "op",
@@ -298,6 +338,7 @@ fn push_with_no_name_pushes_every_tag() {
     .unwrap();
     handle_tag(
         &backend,
+        &call(),
         temp.path(),
         tag_request(crate::TagOp::Create, Some("v2"), None),
         "op",
@@ -308,6 +349,7 @@ fn push_with_no_name_pushes_every_tag() {
     // so the handler must enumerate concrete refspecs).
     handle_tag(
         &backend,
+        &call(),
         temp.path(),
         tag_request(crate::TagOp::Push, None, Some("origin")),
         "op",
@@ -315,7 +357,7 @@ fn push_with_no_name_pushes_every_tag() {
     .unwrap();
 
     let remote_tags: Vec<String> = backend
-        .ls_remote(&member_root, "origin")
+        .ls_remote(&call(), &member_root, "origin")
         .unwrap()
         .into_iter()
         .map(|r| r.name)

@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use crate::artifact::{self, LockArtifact, ManifestArtifact, ResolvedMemberArtifact};
-use crate::git::{GitBackend, MergeAuthorityBackend};
+use crate::git::{CallContext, GitBackend, MergeAuthorityBackend, RemoteGit, hear};
 use crate::model::{ErrorCode, ModelError, ModelResult};
 use crate::operation::{EventEmitter, EventSink, OpenMergeCommand, OperationRequest};
 
@@ -12,14 +12,16 @@ use super::branch::handle_materialize_branch;
 
 pub fn handle_materialize<B>(
     backend: &B,
+    call: &CallContext,
     start: &Path,
     request: crate::MaterializeRequest,
     operation_id: impl Into<String>,
     events: &dyn EventSink,
 ) -> ModelResult<crate::MaterializeResponse>
 where
-    B: GitBackend + MergeAuthorityBackend + Sync,
+    B: GitBackend + RemoteGit + MergeAuthorityBackend + Sync,
 {
+    let _heard = hear(call);
     let start = invocation_start(start, &request.meta)?;
     let context = OperationRequest::Materialize(request.clone()).context(operation_id.into())?;
     let scoped_backend = backend.with_transport(&start, request.meta.transport.as_ref())?;
@@ -43,7 +45,7 @@ where
         let manifest = artifact::read_manifest(&root)?;
         assert_workspace_id(&manifest, request.meta.workspace.as_ref())?;
         if request.target.kind == crate::MaterializeTargetKind::Branch {
-            return handle_materialize_branch(backend, root, manifest, request, context);
+            return handle_materialize_branch(backend, call, root, manifest, request, context);
         }
         let scheme = resolve_url_scheme(Some(&root), requested_url_scheme(&request.meta))?;
         let (plans, rewrite_lock) =
@@ -72,6 +74,7 @@ where
         let follow_branch_head = request.target.kind == crate::MaterializeTargetKind::Lock;
         let response = apply_materialize_plans(
             backend,
+            call,
             &root,
             &manifest,
             plans,

@@ -6,6 +6,7 @@
 //! runs before the transfer looks the remote up first, and must give the same
 //! answer rather than a Git failure.
 use crate::git::{Git2Backend, GitBackend};
+use crate::test_backend::{CloneRepo as _, call};
 
 use super::*;
 
@@ -23,7 +24,9 @@ fn a_push_to_a_remote_no_target_has_answers_missing_remote_for_every_target() {
     let fixture = RemoteFixture::new("push-missing-remote-member");
     let published = fixture.commit_and_push("README.md", "one", "initial", &backend);
     let app = temp.path().join("repos/app");
-    backend.clone_repo(fixture.remote_url(), &app).unwrap();
+    backend
+        .clone_repo(&call(), fixture.remote_url(), &app)
+        .unwrap();
     let local = commit_file(
         &app,
         "README.md",
@@ -42,6 +45,7 @@ fn a_push_to_a_remote_no_target_has_answers_missing_remote_for_every_target() {
     for dry_run in [true, false] {
         let response = handle_push(
             &backend,
+            &call(),
             temp.path(),
             crate::PushRequest {
                 meta: crate::RequestMeta {

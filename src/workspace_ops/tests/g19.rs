@@ -2,6 +2,7 @@ use crate::artifact::{read_lock, read_snapshot};
 use crate::git::{Git2Backend, GitBackend};
 use crate::model::ErrorCode;
 use crate::operation::NullSink;
+use crate::test_backend::call;
 
 use super::*;
 
@@ -50,6 +51,7 @@ pub(super) fn init_two_member_workspace(
     fb.commit_and_push("README.md", "b", "init b", backend);
     handle_init_from_sources(
         backend,
+        &call(),
         temp,
         crate::InitFromSourcesRequest {
             meta: request_meta(),
@@ -88,6 +90,7 @@ fn materialize_branch_switches_and_rewrites_lock_from_observed_state() {
 
     handle_materialize(
         &backend,
+        &call(),
         temp.path(),
         branch_materialize_request("feature"),
         "op_branch",
@@ -115,6 +118,7 @@ fn materialize_branch_does_not_create_missing_branches() {
 
     let err = handle_materialize(
         &backend,
+        &call(),
         temp.path(),
         branch_materialize_request("missing"),
         "op_branch",
@@ -151,6 +155,7 @@ fn materialize_branch_at_current_head_preserves_dirty_state_and_rewrites_lock() 
 
     handle_materialize(
         &backend,
+        &call(),
         temp.path(),
         branch_materialize_request("feature"),
         "op_branch",
@@ -201,8 +206,15 @@ fn materialize_dirty_different_commit_rejects_before_any_member_switch_even_with
         ..Default::default()
     });
 
-    let error =
-        handle_materialize(&backend, temp.path(), request, "op_branch", &NullSink).unwrap_err();
+    let error = handle_materialize(
+        &backend,
+        &call(),
+        temp.path(),
+        request,
+        "op_branch",
+        &NullSink,
+    )
+    .unwrap_err();
 
     assert_eq!(error.code, ErrorCode::DirtyMember);
     assert_eq!(error.member_id.as_deref(), Some("mem_lib"));

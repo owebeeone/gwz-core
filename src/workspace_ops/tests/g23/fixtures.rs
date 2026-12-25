@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_backend::call;
 
 pub(super) fn request(dry_run: bool) -> crate::MergeRequest {
     let mut meta = request_meta();
@@ -51,6 +52,7 @@ pub(super) fn init_two_member_workspace(
     lib.commit_and_push("README.md", "base\n", "initial", backend);
     handle_init_from_sources(
         backend,
+        &call(),
         root,
         crate::InitFromSourcesRequest {
             meta: request_meta(),
@@ -102,6 +104,7 @@ pub(super) fn init_mixed_merge_workspace(
     }
     handle_init_from_sources(
         backend,
+        &call(),
         root,
         crate::InitFromSourcesRequest {
             meta: request_meta(),

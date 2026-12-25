@@ -4,7 +4,7 @@ use std::path::Path;
 use crate::artifact::{
     self, CreatedByArtifact, LockArtifact, ManifestArtifact, ResolvedMemberArtifact,
 };
-use crate::git::{GitBackend, MergeAuthorityBackend};
+use crate::git::{CallContext, GitBackend, MergeAuthorityBackend, RemoteGit};
 use crate::model::{ErrorCode, ModelError, ModelResult};
 use crate::operation::{EventSink, OpenMergeCommand, OperationRequest};
 
@@ -244,13 +244,14 @@ pub(crate) fn created_by(context: &crate::operation::OperationContext) -> Create
 
 pub fn handle_pull_snapshot<B>(
     backend: &B,
+    call: &CallContext,
     start: &Path,
     request: crate::PullSnapshotRequest,
     operation_id: impl Into<String>,
     events: &dyn EventSink,
 ) -> ModelResult<crate::PullSnapshotResponse>
 where
-    B: GitBackend + MergeAuthorityBackend + Sync,
+    B: GitBackend + RemoteGit + MergeAuthorityBackend + Sync,
 {
     let start = invocation_start(start, &request.meta)?;
     let context = OperationRequest::PullSnapshot(request.clone()).context(operation_id.into())?;
@@ -268,6 +269,7 @@ where
         };
         let mut response = handle_materialize(
             backend,
+            call,
             &start,
             materialize,
             context.operation_id.clone(),

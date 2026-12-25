@@ -5,7 +5,9 @@ use crate::artifact::{
     self, ArtifactSourceKind, ManifestArtifact, ManifestMember, RemoteArtifact,
     ResolvedMemberArtifact,
 };
-use crate::git::{GitBackend, GitHeadState, GitStatus, MergeAuthorityBackend};
+use crate::git::{
+    CallContext, GitBackend, GitHeadState, GitStatus, MergeAuthorityBackend, RemoteGit, hear,
+};
 use crate::model::{ErrorCode, MemberId, ModelError, ModelResult, SourceId};
 use crate::operation::{EventEmitter, EventSink, OpenMergeCommand, OperationRequest};
 use crate::workspace::MemberPath;
@@ -34,14 +36,16 @@ pub(crate) struct SingleSourcePlan {
 
 pub fn handle_clone_repo_member<B>(
     backend: &B,
+    call: &CallContext,
     start: &Path,
     request: crate::CloneRepoMemberRequest,
     operation_id: impl Into<String>,
     events: &dyn EventSink,
 ) -> ModelResult<crate::CloneRepoMemberResponse>
 where
-    B: GitBackend + MergeAuthorityBackend,
+    B: GitBackend + RemoteGit + MergeAuthorityBackend,
 {
+    let _heard = hear(call);
     let mut request = request;
     let start = invocation_start(start, &request.meta)?;
     request.source.url = resolve_invocation_git_source(&start, &request.source.url)?;
@@ -100,9 +104,12 @@ where
         emitter.member_started(&plan.member_id, plan.path.as_str());
 
         let inspected = (|| {
-            backend.clone_repo_with_progress(&plan.source.url, &member_root, &|progress| {
-                emitter.member_progress(&plan.member_id, plan.path.as_str(), progress)
-            })?;
+            backend.clone_repo_with_progress(
+                call,
+                &plan.source.url,
+                &member_root,
+                &|progress| emitter.member_progress(&plan.member_id, plan.path.as_str(), progress),
+            )?;
             let head = backend.head(&member_root)?;
             let status = backend.status(&member_root)?;
             let remotes = backend.remotes(&member_root)?;

@@ -22,7 +22,7 @@ mod preservation;
 mod preservation_image;
 mod preservation_root;
 mod pull_update;
-mod push_plan;
+pub(in crate::git) mod push_plan;
 mod recovery_support;
 mod refs;
 mod repository;
@@ -31,7 +31,7 @@ mod scoped_evidence;
 mod scoped_support;
 mod stash;
 mod stash_support;
-mod transport;
+pub(in crate::git) mod transport;
 mod transport_observations;
 mod transport_support;
 mod types;
@@ -73,7 +73,9 @@ pub(crate) use preservation_root::{FaultBoundary, fail_next_at, run_next_at};
 #[cfg(test)]
 pub(crate) use stash_support::stash_message_matches_gwz_prefix;
 #[cfg(test)]
-pub(crate) use transport_support::remote_credential;
+pub(crate) use transport_support::{
+    Server, helper_credential, remote_callbacks, remote_credential,
+};
 
 use backend::{
     record_preparation_call, run_before_prepared_execution, run_before_preservation_stash,
@@ -211,11 +213,9 @@ impl GitBackend for Git2Backend {
             transport_support::identity::Selection::from_options(start, options.unwrap_or(&empty))?;
         identities.validate_files()?;
         Ok(Some(Self {
-            programs: self.programs.clone(),
-            filesystem: self.filesystem.clone(),
-            credential_helpers: self.credential_helpers,
             identities,
             observations: Default::default(),
+            ..self.clone()
         }))
     }
     fn validate_transport_remotes(&self, names: &[String]) -> ModelResult<()> {
@@ -249,14 +249,6 @@ impl GitBackend for Git2Backend {
     delegate!(commit_matches_merge(path: &Path, commit: &str, first_parent: &str, second_parent: &str, message: &str,) -> ModelResult<bool> => merge_prepared::commit_matches_merge);
     delegate!(commit_matches_prepared_merge(path: &Path, commit: &str, first_parent: &str, second_parent: &str, message: &str, prepared: &GitPreparedCommit,) -> ModelResult<bool> => merge_prepared::commit_matches_prepared_merge);
     delegate!(create_repo(path: &Path) -> ModelResult<GitCreateResult> => repository::create_repo);
-    delegate!(clone_repo(url: &str, path: &Path) -> ModelResult<GitCloneResult> => transport::clone_repo);
-    delegate!(clone_repo_with_progress(url: &str, path: &Path, progress: &dyn Fn(crate::GitTransferProgress),) -> ModelResult<GitCloneResult> => transport::clone_repo_with_progress);
-    delegate!(clone_repo_named(url: &str, path: &Path, remote: &str, progress: &dyn Fn(crate::GitTransferProgress)) -> ModelResult<GitCloneResult> => transport::clone_repo_named);
-    delegate!(read_remote_file(url: &str, remote: &str, relative_path: &str) -> ModelResult<Option<Vec<u8>>> => transport::read_remote_file);
-    delegate!(fetch(path: &Path, remote: &str) -> ModelResult<GitFetchResult> => transport::fetch);
-    delegate!(tag_fetch(path: &Path, remote: &str) -> ModelResult<GitFetchResult> => transport::tag_fetch);
-    delegate!(ls_remote(path: &Path, remote: &str) -> ModelResult<Vec<GitRemoteRef>> => transport::ls_remote);
-    delegate!(ls_remote_url(path: &Path, url: &str, remote_name: &str, identity_repo: Option<&Path>) -> ModelResult<Vec<GitRemoteRef>> => transport::ls_remote_url);
     delegate!(fast_forward(path: &Path, branch: &str, upstream_ref: &str,) -> ModelResult<GitUpdateResult> => refs::fast_forward);
     delegate!(merge_upstream(path: &Path, branch: &str, upstream_ref: &str,) -> ModelResult<GitIntegrateResult> => merge_prepared::merge_upstream);
     delegate!(merge_upstream_checked(path: &Path, branch: &str, expected_before: &str, source_commit: &str, message: &str, attribution: Option<&crate::model::OperationAttribution>,) -> ModelResult<GitIntegrateResult> => merge_prepared::merge_upstream_checked);
@@ -351,9 +343,6 @@ impl GitBackend for Git2Backend {
     delegate!(head(path: &Path) -> ModelResult<GitHeadState> => repository::head);
     delegate!(remotes(path: &Path) -> ModelResult<Vec<GitRemote>> => transport::remotes);
     delegate!(add_remote(path: &Path, name: &str, url: &str) -> ModelResult<GitRemoteResult> => transport::add_remote);
-    delegate!(push(path: &Path, remote: &str, refspec: &str) -> ModelResult<GitPushResult> => transport::push);
-    delegate!(prepare_push(path: &Path, remote: &str, refspec: &str) -> ModelResult<GitPreparedPush> => push_plan::prepare);
-    delegate!(push_prepared(path: &Path, plan: &GitPreparedPush) -> ModelResult<GitPushResult> => transport::push_prepared);
     delegate!(last_known_ref(path: &Path, remote: &str, destination: &str) -> ModelResult<Option<String>> => push_plan::last_known_ref);
     delegate!(fetch_anonymous(path: &Path, url: &str, refspecs: &[&str]) -> ModelResult<GitFetchResult> => transport::fetch_anonymous);
     delegate!(push_anonymous(path: &Path, url: &str, refspec: &str) -> ModelResult<GitPushResult> => transport::push_anonymous);

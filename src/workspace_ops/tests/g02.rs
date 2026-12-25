@@ -1,3 +1,4 @@
+use crate::test_backend::{CloneRepo as _, call};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -774,6 +775,7 @@ pub(crate) fn init_from_sources_derives_default_paths_and_rejects_collisions() {
     let backend = Git2Backend::new();
     let response = handle_init_from_sources(
         &backend,
+        &call(),
         temp.path(),
         crate::InitFromSourcesRequest {
             meta: request_meta(),
@@ -813,6 +815,7 @@ pub(crate) fn init_from_sources_derives_default_paths_and_rejects_collisions() {
 
     let collision = handle_init_from_sources(
         &backend,
+        &call(),
         temp.path(),
         crate::InitFromSourcesRequest {
             meta: request_meta(),
@@ -910,7 +913,11 @@ pub(crate) fn snapshot_records_observed_dirty_state_not_stale_lock() {
     let commit = fixture.commit_and_push("README.md", "one", "initial", &backend);
     write_materialize_fixture(temp.path(), fixture.remote_url(), &commit);
     backend
-        .clone_repo(fixture.remote_url(), &temp.path().join("repos/app"))
+        .clone_repo(
+            &call(),
+            fixture.remote_url(),
+            &temp.path().join("repos/app"),
+        )
         .unwrap();
     // Dirty the tracked worktree AFTER the lock was recorded (lock says clean).
     std::fs::write(temp.path().join("repos/app/README.md"), "dirty").unwrap();
@@ -1000,7 +1007,11 @@ pub(crate) fn capture_adopts_observed_state_into_lock_without_mutating() {
     let first = fixture.commit_and_push("README.md", "one", "initial", &backend);
     write_materialize_fixture(temp.path(), fixture.remote_url(), &first);
     backend
-        .clone_repo(fixture.remote_url(), &temp.path().join("repos/app"))
+        .clone_repo(
+            &call(),
+            fixture.remote_url(),
+            &temp.path().join("repos/app"),
+        )
         .unwrap();
     // Developer advances the member past the lock with a local commit.
     let first_oid = git2::Oid::from_str(&first).unwrap();
@@ -1125,10 +1136,10 @@ pub(crate) fn creating_a_duplicate_git_tag_is_idempotent() {
         remote: None,
         all: None,
     };
-    handle_tag(&backend, temp.path(), request.clone(), "op_tag").unwrap();
+    handle_tag(&backend, &call(), temp.path(), request.clone(), "op_tag").unwrap();
     // A second create is an idempotent no-op (members already carrying the tag are skipped),
     // not an error — the duplicate guard lives in the handler, ahead of the primitive.
-    handle_tag(&backend, temp.path(), request, "op_tag").unwrap();
+    handle_tag(&backend, &call(), temp.path(), request, "op_tag").unwrap();
 }
 
 #[test]
@@ -1141,6 +1152,7 @@ pub(crate) fn clone_workspace_rejects_url_that_is_not_a_workspace() {
 
     let err = handle_clone_workspace(
         &backend,
+        &call(),
         request_meta(),
         fixture.remote_url(),
         target.to_str().unwrap(),

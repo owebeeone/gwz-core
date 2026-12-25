@@ -5,6 +5,8 @@
 //! leaves its member uncontacted, the risk §3.7 accepts, and the dependency
 //! read then refuses the root (D10). A layout whose tracking ref may not stand
 //! for the remote gives no last-known ref, so the member is contacted (§3.5).
+use crate::git::RemoteGit;
+use crate::test_backend::{CloneRepo as _, call};
 use std::path::{Path, PathBuf};
 
 use crate::git::{Git2Backend, GitBackend};
@@ -41,12 +43,19 @@ impl ClonedMember {
         backend.stage_paths(temp.path(), &["gwz.conf"]).unwrap();
         let published_root = backend.commit(temp.path(), "base", false).unwrap().commit;
         backend
-            .push(temp.path(), "origin", "refs/heads/main:refs/heads/main")
+            .push(
+                &call(),
+                temp.path(),
+                "origin",
+                "refs/heads/main:refs/heads/main",
+            )
             .unwrap();
         let upstream = RemoteFixture::new(&format!("{name}-upstream"));
         let initial = upstream.commit_and_push("README.md", "one", "initial", &backend);
         let app = temp.path().join("repos/app");
-        backend.clone_repo(upstream.remote_url(), &app).unwrap();
+        backend
+            .clone_repo(&call(), upstream.remote_url(), &app)
+            .unwrap();
         Self {
             temp,
             backend,
@@ -87,6 +96,7 @@ impl ClonedMember {
     fn push_members(&self) -> crate::PushResponse {
         handle_push(
             &self.backend,
+            &call(),
             self.temp.path(),
             push_request(None, None),
             "members",
@@ -114,7 +124,7 @@ impl ClonedMember {
             meta: request_meta_with_workspace(),
             ..Default::default()
         };
-        handle_push(&self.backend, self.temp.path(), request, "push").unwrap()
+        handle_push(&self.backend, &call(), self.temp.path(), request, "push").unwrap()
     }
 
     /// A default push of the root alone, as `gwz --target @root push` makes.
@@ -129,7 +139,7 @@ impl ClonedMember {
             },
             ..Default::default()
         };
-        handle_push(&self.backend, self.temp.path(), request, "root").unwrap()
+        handle_push(&self.backend, &call(), self.temp.path(), request, "root").unwrap()
     }
 
     /// The push took the member as up to date and did not contact it. The read
@@ -202,7 +212,7 @@ fn git(repo: &Path, args: &[&str]) {
 /// a host named `E`.
 fn push_origin(repo: &Path, refspec: &str) {
     Git2Backend::without_credential_helpers()
-        .push(repo, "origin", refspec)
+        .push(&call(), repo, "origin", refspec)
         .unwrap();
 }
 
@@ -234,9 +244,11 @@ fn a_branch_deleted_upstream_leaves_the_member_uncontacted_and_refuses_the_root(
     let clone = other.path().join("clone");
     let backend = &fixture.backend;
     backend
-        .clone_repo(fixture.upstream.remote_url(), &clone)
+        .clone_repo(&call(), fixture.upstream.remote_url(), &clone)
         .unwrap();
-    backend.push(&clone, "origin", ":refs/heads/main").unwrap();
+    backend
+        .push(&call(), &clone, "origin", ":refs/heads/main")
+        .unwrap();
     assert_eq!(
         read_repo_ref(&fixture.upstream.remote, "refs/heads/main"),
         None
@@ -249,7 +261,7 @@ fn a_branch_deleted_upstream_leaves_the_member_uncontacted_and_refuses_the_root(
         .unwrap()
         .set_bool("remote.origin.prune", false)
         .unwrap();
-    backend.fetch(&fixture.app, "origin").unwrap();
+    backend.fetch(&call(), &fixture.app, "origin").unwrap();
     assert_eq!(fixture.last_known_main(), Some(work.clone()));
 
     let response = fixture.push_root_naming(&work);
@@ -314,9 +326,14 @@ fn a_fork_remote_renamed_to_origin_leaves_the_member_uncontacted_and_refuses_the
         .add_remote(&fixture.app, "fork", fork.to_str().unwrap())
         .unwrap();
     backend
-        .push(&fixture.app, "fork", "refs/heads/main:refs/heads/main")
+        .push(
+            &call(),
+            &fixture.app,
+            "fork",
+            "refs/heads/main:refs/heads/main",
+        )
         .unwrap();
-    backend.fetch(&fixture.app, "fork").unwrap();
+    backend.fetch(&call(), &fixture.app, "fork").unwrap();
     assert_eq!(
         read_repo_ref(&fixture.app, "refs/remotes/fork/main"),
         Some(work.clone())
@@ -532,7 +549,10 @@ fn assert_root_only_refused(
 /// After the member fetches, the root-only push publishes the root at the
 /// commit a plain `git push` sets.
 fn assert_root_published_after_fetch(fixture: &ClonedMember, root_head: String) {
-    fixture.backend.fetch(&fixture.app, "origin").unwrap();
+    fixture
+        .backend
+        .fetch(&call(), &fixture.app, "origin")
+        .unwrap();
     let response = fixture.push_root_only();
 
     let root = response.response.members.single();
@@ -606,7 +626,7 @@ fn an_annotated_tag_on_the_remote_is_decided_by_its_peeled_row() {
 
     annotated_tag(&fixture.app, "v2", &work);
     backend
-        .push(&fixture.app, "origin", "refs/tags/v2:refs/tags/v2")
+        .push(&call(), &fixture.app, "origin", "refs/tags/v2:refs/tags/v2")
         .unwrap();
     let response = fixture.push_root_only();
 
@@ -650,7 +670,10 @@ fn assert_refused_before_and_after_a_fetch(fixture: &ClonedMember, commit: &str)
     let response = fixture.push_root_only();
     assert_root_only_refused(fixture, &response, commit, Remedy::Full);
 
-    fixture.backend.fetch(&fixture.app, "origin").unwrap();
+    fixture
+        .backend
+        .fetch(&call(), &fixture.app, "origin")
+        .unwrap();
     let response = fixture.push_root_only();
     assert_root_only_refused(fixture, &response, commit, Remedy::Full);
 }
@@ -811,7 +834,14 @@ fn a_pushed_annotated_tag_proves_the_root_dependency_through_its_commit() {
         ..Default::default()
     };
 
-    let response = handle_push(&fixture.backend, fixture.temp.path(), request, "tag").unwrap();
+    let response = handle_push(
+        &fixture.backend,
+        &call(),
+        fixture.temp.path(),
+        request,
+        "tag",
+    )
+    .unwrap();
 
     // The pushed tag proves the dependency by itself (its peeled commit is the
     // locked commit), so no dependency read follows the member push: the root's
@@ -870,7 +900,14 @@ fn a_pushed_annotated_tag_below_the_locked_commit_does_not_prove_the_root() {
         ..Default::default()
     };
 
-    let response = handle_push(&fixture.backend, fixture.temp.path(), request, "tag").unwrap();
+    let response = handle_push(
+        &fixture.backend,
+        &call(),
+        fixture.temp.path(),
+        request,
+        "tag",
+    )
+    .unwrap();
 
     let rows = &response.response.members;
     let row = |id: &str| rows.iter().find(|row| row.member_id == id).unwrap();

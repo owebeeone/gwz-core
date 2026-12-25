@@ -7,6 +7,13 @@ pub enum CredentialHelperPolicy {
     AllowConfigured,
 }
 
+/// See [`Git2Backend::ending_process_with`].
+#[derive(Clone)]
+pub(crate) struct Process {
+    pub(crate) end: std::sync::Arc<dyn Fn() + Send + Sync>,
+    interrupted: std::sync::Arc<dyn Fn() -> bool + Send + Sync>,
+}
+
 #[derive(Clone)]
 pub struct Git2Repository {
     pub(crate) filesystem: std::sync::Arc<dyn crate::filesystem::FileSystem>,
@@ -14,6 +21,7 @@ pub struct Git2Repository {
     pub(crate) identities: super::transport_support::identity::Selection,
     pub(crate) observations: super::transport_observations::TransportObservations,
     pub(crate) programs: crate::git::programs::Programs,
+    pub(crate) process: Option<Process>,
 }
 
 /// Compatibility name for existing callers.
@@ -47,6 +55,7 @@ impl Git2Backend {
             identities: Default::default(),
             observations: Default::default(),
             programs: Default::default(),
+            process: None,
         }
     }
 
@@ -64,13 +73,41 @@ impl Git2Backend {
     }
 
     pub fn without_credential_helpers() -> Self {
-        super::transport_support::ensure_server_timeout();
         Self {
-            filesystem: crate::filesystem::native_filesystem(),
             credential_helpers: CredentialHelperPolicy::Disabled,
-            identities: Default::default(),
-            observations: Default::default(),
-            programs: Default::default(),
+            ..Self::new()
+        }
+    }
+
+    /// The same backend, for a program that ends when its operation is cancelled.
+    /// A cancel calls `end`, which is not to return, if libgit2 is then at work
+    /// with a remote: nothing can stop it there. It does not if every such call
+    /// is asking a credential helper: the cancel ends that, and so the call.
+    ///
+    /// A signal can also end libgit2's wait before the program has cancelled.
+    /// `interrupted` tells whether one has come; then a failed call ends the
+    /// process too, and is not taken for a failure of the network.
+    pub fn ending_process_with(
+        self,
+        end: impl Fn() + Send + Sync + 'static,
+        interrupted: impl Fn() -> bool + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            process: Some(Process {
+                end: std::sync::Arc::new(end),
+                interrupted: std::sync::Arc::new(interrupted),
+            }),
+            ..self
+        }
+    }
+
+    /// To be called when a call to a remote has failed.
+    pub(crate) fn end_if_interrupted(&self, call: &gwz_connect::CallContext) {
+        if let Some(process) = &self.process
+            && (process.interrupted)()
+            && !call.cancel().is_cancelled()
+        {
+            (process.end)();
         }
     }
 

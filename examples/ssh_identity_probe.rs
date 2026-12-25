@@ -1,5 +1,6 @@
 //! Bounded library capability probe. Only a loopback server with an exact
 //! generated host-key pin is admitted; this is not a product transport fallback.
+use gwz_core::git::{CallContext, Cancel, RemoteGit};
 use std::{cell::Cell, path::Path, rc::Rc};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -118,7 +119,9 @@ fn product_probe(
     let (authenticated, observations) = match scoped {
         Ok(scoped) => {
             let backend = scoped.as_ref().unwrap_or(&base);
-            let authenticated = backend.ls_remote(&path, "origin").is_ok();
+            let authenticated = backend
+                .ls_remote(&CallContext::new(Cancel::new(), None), &path, "origin")
+                .is_ok();
             let rows = backend.transport_observations().unwrap().snapshot();
             let observations: Vec<_> = rows
                 .iter()

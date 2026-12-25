@@ -3,6 +3,8 @@
 //! did not, one with no upstream at all, a remote that refuses, and the N+1
 //! reads running concurrently.
 
+use crate::git::RemoteGit;
+use crate::test_backend::{CloneRepo as _, call};
 use std::path::Path;
 
 use crate::git::{Git2Backend, GitBackend};
@@ -38,7 +40,7 @@ fn add_member_from_remote(
 ) -> std::path::PathBuf {
     let member_path = root.join(name);
     backend
-        .clone_repo(fixture.remote_url(), &member_path)
+        .clone_repo(&call(), fixture.remote_url(), &member_path)
         .unwrap();
     handle_add_existing_repo(
         backend,
@@ -94,6 +96,7 @@ fn a_member_whose_remote_moved_reports_the_ref_it_moved_from_and_to() {
 
     let response = handle_fetch(
         &backend,
+        &call(),
         temp.path(),
         fetch_request_for(&["@all", "@root"]),
         "op_fetch",
@@ -128,7 +131,8 @@ fn a_member_whose_remote_did_not_move_reports_no_change() {
     let committed = fixture.commit_and_push("README.md", "one", "initial", &backend);
     add_member_from_remote(&backend, temp.path(), &fixture, "app");
 
-    let response = handle_fetch(&backend, temp.path(), fetch_request(), "op_fetch").unwrap();
+    let response =
+        handle_fetch(&backend, &call(), temp.path(), fetch_request(), "op_fetch").unwrap();
 
     let row = summary(&response, "mem_app");
     assert_eq!(row.result, crate::FetchResult::Unchanged);
@@ -166,7 +170,8 @@ fn a_member_with_no_upstream_is_reported_and_does_not_fail_the_request() {
     fixture.commit_and_push("README.md", "one", "initial", &backend);
     add_member_from_remote(&backend, temp.path(), &fixture, "app");
 
-    let response = handle_fetch(&backend, temp.path(), fetch_request(), "op_fetch").unwrap();
+    let response =
+        handle_fetch(&backend, &call(), temp.path(), fetch_request(), "op_fetch").unwrap();
 
     let local = summary(&response, "mem_local");
     assert_eq!(local.result, crate::FetchResult::NoUpstream);
@@ -213,7 +218,8 @@ fn a_refusing_remote_fails_its_own_row_and_the_batch_is_partial() {
         .remote_set_url("origin", absent.to_str().unwrap())
         .unwrap();
 
-    let response = handle_fetch(&backend, temp.path(), fetch_request(), "op_fetch").unwrap();
+    let response =
+        handle_fetch(&backend, &call(), temp.path(), fetch_request(), "op_fetch").unwrap();
 
     assert_eq!(
         summary(&response, "mem_broken").result,
@@ -256,7 +262,12 @@ fn the_root_and_every_member_are_read_once_each_in_one_pass() {
     backend.stage_paths(temp.path(), &["gwz.conf"]).unwrap();
     backend.commit(temp.path(), "captured", false).unwrap();
     backend
-        .push(temp.path(), "origin", "refs/heads/main:refs/heads/main")
+        .push(
+            &call(),
+            temp.path(),
+            "origin",
+            "refs/heads/main:refs/heads/main",
+        )
         .unwrap();
 
     let mut members = Vec::new();
@@ -270,6 +281,7 @@ fn the_root_and_every_member_are_read_once_each_in_one_pass() {
     for jobs in [1_i64, 4] {
         let response = handle_fetch(
             &backend,
+            &call(),
             temp.path(),
             crate::FetchRequest {
                 meta: crate::RequestMeta {
@@ -320,6 +332,7 @@ fn target_selection_narrows_the_batch() {
 
     let one = handle_fetch(
         &backend,
+        &call(),
         temp.path(),
         fetch_request_for(&["mem_app"]),
         "op_fetch_one",
@@ -335,6 +348,7 @@ fn target_selection_narrows_the_batch() {
 
     let without_root = handle_fetch(
         &backend,
+        &call(),
         temp.path(),
         crate::FetchRequest {
             meta: crate::RequestMeta {
@@ -377,6 +391,7 @@ fn a_dry_run_reports_the_rows_it_would_contact_and_contacts_nothing() {
 
     let response = handle_fetch(
         &backend,
+        &call(),
         temp.path(),
         crate::FetchRequest {
             meta: crate::RequestMeta {
@@ -433,9 +448,17 @@ fn a_dry_run_with_a_refused_member_aggregates_like_the_live_run() {
     // An unmaterialized member is refused before any remote is contacted.
     std::fs::remove_dir_all(&gone_path).unwrap();
 
-    let live = handle_fetch(&backend, temp.path(), fetch_request(), "op_fetch_live").unwrap();
+    let live = handle_fetch(
+        &backend,
+        &call(),
+        temp.path(),
+        fetch_request(),
+        "op_fetch_live",
+    )
+    .unwrap();
     let dry = handle_fetch(
         &backend,
+        &call(),
         temp.path(),
         crate::FetchRequest {
             meta: crate::RequestMeta {
@@ -486,8 +509,22 @@ fn a_named_remote_no_repository_has_is_refused_before_the_network_on_both_paths(
             ..request_meta_with_workspace()
         },
     };
-    let live = handle_fetch(&backend, temp.path(), request(None), "op_fetch_live").unwrap();
-    let dry = handle_fetch(&backend, temp.path(), request(Some(true)), "op_fetch_dry").unwrap();
+    let live = handle_fetch(
+        &backend,
+        &call(),
+        temp.path(),
+        request(None),
+        "op_fetch_live",
+    )
+    .unwrap();
+    let dry = handle_fetch(
+        &backend,
+        &call(),
+        temp.path(),
+        request(Some(true)),
+        "op_fetch_dry",
+    )
+    .unwrap();
 
     for (label, response) in [("live", &live), ("dry", &dry)] {
         assert_eq!(
@@ -545,7 +582,7 @@ fn a_members_unusable_ssh_key_refuses_the_fetch_before_any_tracking_ref_moves() 
         let mut request = fetch_request();
         request.meta.dry_run = Some(dry_run);
 
-        let error = handle_fetch(&backend, temp.path(), request, "op_fetch").unwrap_err();
+        let error = handle_fetch(&backend, &call(), temp.path(), request, "op_fetch").unwrap_err();
 
         assert_eq!(error.code, ErrorCode::PermissionDenied, "{}", error.message);
         assert_eq!(

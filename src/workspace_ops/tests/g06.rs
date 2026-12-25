@@ -1,3 +1,4 @@
+use crate::test_backend::{CloneRepo as _, call};
 use std::fs;
 
 use crate::artifact::read_lock;
@@ -15,14 +16,18 @@ pub(crate) fn pull_head_dirty_member_blocks_all_selected_members_before_mutation
     let good = RemoteFixture::new("pull-dirty-good");
     let good_first = good.commit_and_push("README.md", "one", "initial", &backend);
     backend
-        .clone_repo(good.remote_url(), &temp.path().join("repos/good"))
+        .clone_repo(&call(), good.remote_url(), &temp.path().join("repos/good"))
         .unwrap();
     let good_second = good.commit_and_push("README.md", "two", "second", &backend);
 
     let dirty = RemoteFixture::new("pull-dirty-bad");
     let dirty_first = dirty.commit_and_push("README.md", "one", "initial", &backend);
     backend
-        .clone_repo(dirty.remote_url(), &temp.path().join("repos/dirty"))
+        .clone_repo(
+            &call(),
+            dirty.remote_url(),
+            &temp.path().join("repos/dirty"),
+        )
         .unwrap();
     fs::write(temp.path().join("repos/dirty/README.md"), "dirty").unwrap();
 
@@ -35,7 +40,14 @@ pub(crate) fn pull_head_dirty_member_blocks_all_selected_members_before_mutation
     );
     let lock_before = read_lock(temp.path()).unwrap();
 
-    let err = handle_pull_head(&backend, temp.path(), pull_head_request(), "op_pull").unwrap_err();
+    let err = handle_pull_head(
+        &backend,
+        &call(),
+        temp.path(),
+        pull_head_request(),
+        "op_pull",
+    )
+    .unwrap_err();
 
     assert_eq!(err.code, ErrorCode::DirtyMember);
     // Q1: the dirty member fails the non-mutating ls_remote validation pass BEFORE any
@@ -78,7 +90,9 @@ pub(crate) fn pull_head_from_a_remote_no_target_has_answers_missing_remote_befor
     let fixture = RemoteFixture::new("pull-missing-remote-member");
     let first = fixture.commit_and_push("README.md", "one", "initial", &backend);
     let app = temp.path().join("repos/app");
-    backend.clone_repo(fixture.remote_url(), &app).unwrap();
+    backend
+        .clone_repo(&call(), fixture.remote_url(), &app)
+        .unwrap();
     fixture.commit_and_push("README.md", "two", "second", &backend);
     write_pull_fixture(
         temp.path(),
@@ -95,7 +109,7 @@ pub(crate) fn pull_head_from_a_remote_no_target_has_answers_missing_remote_befor
         },
     };
 
-    let error = handle_pull_head(&backend, temp.path(), request, "op_pull").unwrap_err();
+    let error = handle_pull_head(&backend, &call(), temp.path(), request, "op_pull").unwrap_err();
 
     assert_eq!(
         (error.code, error.message.as_str()),
@@ -121,7 +135,7 @@ pub(crate) fn pull_head_unreachable_remote_blocks_fetch_of_all_members() {
     let good = RemoteFixture::new("pull-unreachable-good");
     let good_first = good.commit_and_push("README.md", "one", "initial", &backend);
     backend
-        .clone_repo(good.remote_url(), &temp.path().join("repos/good"))
+        .clone_repo(&call(), good.remote_url(), &temp.path().join("repos/good"))
         .unwrap();
     good.commit_and_push("README.md", "two", "second", &backend);
 
@@ -130,7 +144,9 @@ pub(crate) fn pull_head_unreachable_remote_blocks_fetch_of_all_members() {
     let bad = RemoteFixture::new("pull-unreachable-bad");
     let bad_first = bad.commit_and_push("README.md", "one", "initial", &backend);
     let bad_path = temp.path().join("repos/bad");
-    backend.clone_repo(bad.remote_url(), &bad_path).unwrap();
+    backend
+        .clone_repo(&call(), bad.remote_url(), &bad_path)
+        .unwrap();
     let bad_url = "file:///gwz/does-not-exist.git";
     git2::Repository::open(&bad_path)
         .unwrap()
@@ -145,7 +161,13 @@ pub(crate) fn pull_head_unreachable_remote_blocks_fetch_of_all_members() {
         ],
     );
 
-    let result = handle_pull_head(&backend, temp.path(), pull_head_request(), "op_pull");
+    let result = handle_pull_head(
+        &backend,
+        &call(),
+        temp.path(),
+        pull_head_request(),
+        "op_pull",
+    );
     assert!(result.is_err());
 
     // The good member was never fetched: its remote-tracking ref did not advance.

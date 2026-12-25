@@ -1,8 +1,10 @@
 //! Capture publication objects and URLs without changing local refs or config.
 use super::*;
+use gwz_connect::CallContext;
 
-pub(super) fn prepare(
+pub(in crate::git) fn prepare(
     backend: &Git2Backend,
+    call: &CallContext,
     path: &Path,
     remote: &str,
     refspec: &str,
@@ -30,7 +32,7 @@ pub(super) fn prepare(
     let mut refspecs = Vec::new();
     if plain == ":" {
         // Git's matching-branches form: only branches already at the destination.
-        let advertised = backend.ls_remote_url(path, &url, remote, Some(path))?;
+        let advertised = backend.ls_remote_url(call, path, &url, remote, Some(path))?;
         for reference in repo.references_glob("refs/heads/*").map_err(git_error)? {
             let reference = reference.map_err(git_error)?.resolve().map_err(git_error)?;
             let name = reference.name().map_err(git_error)?;
@@ -77,7 +79,7 @@ pub(super) fn prepare(
             destination.to_owned()
         } else {
             // Resolve remote shorthand first, then infer from the source namespace.
-            let advertised = backend.ls_remote_url(path, &url, remote, Some(path))?;
+            let advertised = backend.ls_remote_url(call, path, &url, remote, Some(path))?;
             let matches: Vec<_> = advertised
                 .iter()
                 .filter(|row| {

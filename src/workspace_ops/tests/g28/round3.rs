@@ -1,5 +1,6 @@
 //! gwz 1.0.19 hotfix, remediation round 3 rows: one per finding of the round-3 State
 //! (S3-Fn) and Code (R3-Fn) reviews, same fixture as the parent rows.
+use crate::git::RemoteGit;
 use std::fs;
 use std::path::PathBuf;
 
@@ -54,12 +55,16 @@ fn push_root_change(
     let backend = Git2Backend::new();
     let peer = ws._remotes.path().join(peer);
     backend
-        .clone_repo(ws._remotes.path().join("root.git").to_str().unwrap(), &peer)
+        .clone_repo(
+            &call(),
+            ws._remotes.path().join("root.git").to_str().unwrap(),
+            &peer,
+        )
         .unwrap();
     set_identity(&peer);
     let commit = commit_change(&peer, writes, removes, "root peer change");
     backend
-        .push(&peer, "origin", "refs/heads/main:refs/heads/main")
+        .push(&call(), &peer, "origin", "refs/heads/main:refs/heads/main")
         .unwrap();
     commit
 }
@@ -96,7 +101,12 @@ fn case_scenario(shape: Shape, upper: &str, lower: &str, in_root: bool) -> CaseS
                 let source = ws._member_fixture.source.clone();
                 ws.member_after = commit_change(&source, &file, &[upper], "dir becomes a file");
                 Git2Backend::new()
-                    .push(&source, "origin", "refs/heads/main:refs/heads/main")
+                    .push(
+                        &call(),
+                        &source,
+                        "origin",
+                        "refs/heads/main:refs/heads/main",
+                    )
                     .unwrap();
                 ws.root_after = push_root_commit(&ws, "peer-case", "root-case.txt");
             }
@@ -242,7 +252,12 @@ fn case_rename_workspace(from: &str, to: &str, untracked: Option<&str>) -> PullW
     ws.member_before = ws.member_after.clone();
     ws.member_after = commit_change(&source, &[(to, "new\n")], &[from], "case rename");
     Git2Backend::new()
-        .push(&source, "origin", "refs/heads/main:refs/heads/main")
+        .push(
+            &call(),
+            &source,
+            "origin",
+            "refs/heads/main:refs/heads/main",
+        )
         .unwrap();
     ws.root_before = ws.root_after.clone();
     ws.root_after = push_root_commit(&ws, "peer-rename", "root-rename.txt");
@@ -334,7 +349,12 @@ pub(super) fn diverged_member(
         "remote two",
     );
     backend
-        .push(&source, "origin", "refs/heads/main:refs/heads/main")
+        .push(
+            &call(),
+            &source,
+            "origin",
+            "refs/heads/main:refs/heads/main",
+        )
         .unwrap();
     commit_change(&ws.member, first, &[], "local one");
     ws.member_before = commit_change(&ws.member, second_writes, drops, "local two");
@@ -403,7 +423,7 @@ fn row30_collision_query_under_ignorecase_stays_linear() {
         fs::write(ws.member.join(format!("big/g{index:05}.o")), "o\n").unwrap();
     }
     let backend = Git2Backend::new();
-    backend.fetch(&ws.member, "origin").unwrap();
+    backend.fetch(&call(), &ws.member, "origin").unwrap();
     let time = |ignore_case: bool| {
         if ignore_case {
             set_ignore_case(&ws.member);

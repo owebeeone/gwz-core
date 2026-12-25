@@ -1,4 +1,5 @@
 use crate::git::{Git2Backend, GitBackend};
+use crate::test_backend::call;
 
 use super::*;
 
@@ -26,6 +27,7 @@ fn create_then_list_then_delete() {
 
     handle_tag(
         &backend,
+        &call(),
         temp.path(),
         tag_request(crate::TagOp::Create, Some("v1")),
         "op",
@@ -41,6 +43,7 @@ fn create_then_list_then_delete() {
 
     let listed = handle_tag(
         &backend,
+        &call(),
         temp.path(),
         tag_request(crate::TagOp::List, None),
         "op",
@@ -54,6 +57,7 @@ fn create_then_list_then_delete() {
 
     handle_tag(
         &backend,
+        &call(),
         temp.path(),
         tag_request(crate::TagOp::Delete, Some("v1")),
         "op",
@@ -75,6 +79,7 @@ fn create_requires_a_name() {
     let _fixture = init_one_member_workspace(temp.path(), &backend, "tag-noname-source");
     let err = handle_tag(
         &backend,
+        &call(),
         temp.path(),
         tag_request(crate::TagOp::Create, None),
         "op",
@@ -93,6 +98,7 @@ fn materialize_tag_restores_the_tagged_commit() {
 
     handle_tag(
         &backend,
+        &call(),
         temp.path(),
         tag_request(crate::TagOp::Create, Some("v1")),
         "op",
@@ -110,6 +116,7 @@ fn materialize_tag_restores_the_tagged_commit() {
     let events = CollectingSink::default();
     handle_materialize(
         &backend,
+        &call(),
         temp.path(),
         materialize_named_request(crate::MaterializeTargetKind::Tag, "v1"),
         "op_mat",
@@ -155,6 +162,7 @@ fn dry_run_create_and_delete_leave_every_ref_byte_identical() {
     let root_refs = refs(temp.path());
     let response = handle_tag(
         &backend,
+        &call(),
         temp.path(),
         dry_run(crate::TagOp::Create, Some("v1")),
         "op_tag_create_dry",
@@ -171,6 +179,7 @@ fn dry_run_create_and_delete_leave_every_ref_byte_identical() {
     // `delete --dry-run` leaves a real tag in place.
     handle_tag(
         &backend,
+        &call(),
         temp.path(),
         tag_request(crate::TagOp::Create, Some("v1")),
         "op_tag_create",
@@ -179,6 +188,7 @@ fn dry_run_create_and_delete_leave_every_ref_byte_identical() {
     let tagged_refs = refs(&member_root);
     handle_tag(
         &backend,
+        &call(),
         temp.path(),
         dry_run(crate::TagOp::Delete, Some("v1")),
         "op_tag_delete_dry",
@@ -190,6 +200,7 @@ fn dry_run_create_and_delete_leave_every_ref_byte_identical() {
     assert_eq!(
         handle_tag(
             &backend,
+            &call(),
             temp.path(),
             dry_run(crate::TagOp::Create, None),
             "op_tag_noname_dry",
@@ -211,6 +222,7 @@ fn init_two_member_workspace(
     let events = CollectingSink::default();
     handle_init_from_sources(
         backend,
+        &call(),
         temp,
         crate::InitFromSourcesRequest {
             meta: request_meta(),
@@ -251,6 +263,7 @@ fn materialize_tag_skips_untagged_members() {
     // Tag both members, then drop the tag from `lib` so only `app` carries it.
     handle_tag(
         &backend,
+        &call(),
         temp.path(),
         tag_request(crate::TagOp::Create, Some("v1")),
         "op",
@@ -270,6 +283,7 @@ fn materialize_tag_skips_untagged_members() {
     let events = CollectingSink::default();
     handle_materialize(
         &backend,
+        &call(),
         temp.path(),
         materialize_named_request(crate::MaterializeTargetKind::Tag, "v1"),
         "op_mat",
@@ -296,6 +310,7 @@ fn create_is_idempotent() {
     let member_root = temp.path().join("remote");
     handle_tag(
         &backend,
+        &call(),
         temp.path(),
         tag_request(crate::TagOp::Create, Some("v1")),
         "op",
@@ -304,6 +319,7 @@ fn create_is_idempotent() {
     // A second create succeeds (skips members already carrying the tag) instead of erroring.
     handle_tag(
         &backend,
+        &call(),
         temp.path(),
         tag_request(crate::TagOp::Create, Some("v1")),
         "op",
@@ -332,7 +348,7 @@ fn signed_without_message_is_rejected() {
         all: None,
     };
     assert_eq!(
-        handle_tag(&backend, temp.path(), request, "op")
+        handle_tag(&backend, &call(), temp.path(), request, "op")
             .unwrap_err()
             .code,
         crate::model::ErrorCode::InvalidRequest
@@ -355,7 +371,7 @@ fn create_with_message_stores_the_annotation() {
         remote: None,
         all: None,
     };
-    handle_tag(&backend, temp.path(), request, "op").unwrap();
+    handle_tag(&backend, &call(), temp.path(), request, "op").unwrap();
     let repo = git2::Repository::open(&member_root).unwrap();
     let object = repo.revparse_single("refs/tags/rel").unwrap();
     assert_eq!(
@@ -377,6 +393,7 @@ fn tags_do_not_implicitly_target_workspace_root() {
 
     handle_tag(
         &backend,
+        &call(),
         temp.path(),
         tag_request(crate::TagOp::Create, Some("v1")),
         "op",
@@ -391,6 +408,7 @@ fn tags_do_not_implicitly_target_workspace_root() {
     );
     let listed = handle_tag(
         &backend,
+        &call(),
         temp.path(),
         tag_request(crate::TagOp::List, None),
         "op",

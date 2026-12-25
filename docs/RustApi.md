@@ -10,7 +10,7 @@ operations.
 | Module | Purpose |
 | --- | --- |
 | `artifact` | Read/write manifest, lock, and snapshot YAML artifacts. |
-| `git` | `GitBackend`, `Git2Backend`, Git status/head/remote/result types, transfer progress, timeout configuration, and the anonymous local fetch/push ports. |
+| `git` | `GitBackend`, `RemoteGit`, `Git2Backend`, `CallContext` and `Cancel`, Git status/head/remote/result types, transfer progress, timeout configuration, and the anonymous local fetch/push ports. |
 | `local_clone` | Thin local clone family adapters: request-shape validation, the `LocalTransport` adapter over `GitBackend`, the family-merge wrapper (whose resolver miss is `unknown_local`), the one error table `errors` (since LCM1.1 fix 1 a §4.0 hazard is `unsupported_source_layout`, a stopped copy `copy_failed`, a moved source `source_drift`, a failed completion rule or a cancelled install `destination_incomplete`), the `list` projection of the family model's observation-only listing onto `LocalFamilyResponse.members` (with the observed root in `root_path`), and -- since LCM1.1 -- `adapters/` (one thin adapter per library port: the install ports over `gwz-repo-inspect`, `gwz-family-store`, the conf-integrity helpers and `gwz-history-check`; the disposal ports; the design §4.1 exclusion set; the destination Git-configuration installer; an ordinary recursive remover), `create` (`gwz clone --local`, verbatim, composed over `gwz_workspace_install::install`) and `dispose` (`dispose --keep` over `gwz_local_disposal::dispose`, and `disband` over the store session). Library logic lives in the crates under `crates/`. |
 | `model` | Core ids, model errors, source kinds, desired refs, selection, policy, and attribution validation. |
 | `operation` | Operation runtime, events, aggregate/member execution helpers, concurrency helpers, and response envelope helpers. |
@@ -128,8 +128,8 @@ support. They have no `gwz-core` service method and no core handler.
 
 ## Backend Injection
 
-Use `Git2Backend` for normal embedding. Tests can implement `GitBackend` to
-isolate filesystem or remote behavior. The trait boundary is intentionally
+Use `Git2Backend` for normal embedding. Tests can implement `GitBackend`, and
+`RemoteGit` for what contacts a remote, to isolate filesystem or remote behavior. The trait boundary is intentionally
 large enough to keep policy in core handlers and Git mechanics behind one
 interface.
 

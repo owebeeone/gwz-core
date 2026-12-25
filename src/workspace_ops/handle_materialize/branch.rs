@@ -1,14 +1,15 @@
 use std::path::{Path, PathBuf};
 
 use crate::artifact::{self, LockArtifact, ManifestArtifact, ResolvedMemberArtifact};
-use crate::git::GitBackend;
+use crate::git::{CallContext, GitBackend, check};
 use crate::model::{ErrorCode, ModelError, ModelResult};
 
 use super::super::*;
-use super::apply::materialized_response;
+use super::apply::{cancelled_member, materialize_aggregate, materialized_response};
 
 pub(super) fn handle_materialize_branch<B>(
     backend: &B,
+    call: &CallContext,
     root: PathBuf,
     manifest: ManifestArtifact,
     request: crate::MaterializeRequest,
@@ -43,6 +44,10 @@ where
             .iter()
             .find(|member| &member.id == member_id)
             .ok_or_else(|| ModelError::new(ErrorCode::MemberNotFound, "member not found"))?;
+        if let Err(error) = check(call) {
+            responses.push(cancelled_member(member, error));
+            continue;
+        }
         let member_root = root.join(&member.path);
         backend.switch_branch(&member_root, branch)?;
         let head = backend.head(&member_root)?;
@@ -60,7 +65,7 @@ where
     sync_workspace_boundary(backend, &root, &manifest, &next)?;
 
     Ok(crate::MaterializeResponse {
-        response: response_envelope(context, crate::AggregateStatus::Ok, responses),
+        response: response_envelope(context, materialize_aggregate(&responses), responses),
     })
 }
 

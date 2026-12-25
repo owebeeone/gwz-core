@@ -2,7 +2,9 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use crate::artifact;
-use crate::git::{GitBackend, GitPreparedPush, MergeAuthorityBackend};
+use crate::git::{
+    CallContext, GitBackend, GitPreparedPush, MergeAuthorityBackend, RemoteGit, check, hear, listed,
+};
 use crate::model::{ErrorCode, ModelError, ModelResult};
 use crate::operation::{OpenMergeCommand, OperationRequest};
 
@@ -16,15 +18,16 @@ mod fan_out;
 /// `list`/`delete` against a `--remote`) are remote.
 pub fn handle_tag<B>(
     backend: &B,
+    call: &CallContext,
     start: &std::path::Path,
     request: crate::TagRequest,
     operation_id: impl Into<String>,
 ) -> ModelResult<crate::TagResponse>
 where
-    B: GitBackend + MergeAuthorityBackend + Sync,
+    B: GitBackend + RemoteGit + MergeAuthorityBackend + Sync,
 {
     let services = crate::operation_context::OperationServices::for_merge(backend);
-    handle_tag_with_services(&services, backend, start, request, operation_id)
+    handle_tag_with_services(&services, backend, call, start, request, operation_id)
 }
 
 /// Execute a tag operation with the services composed by the command driver.
@@ -34,14 +37,15 @@ where
 pub fn handle_tag_with_services<B>(
     services: &crate::operation_context::OperationServices,
     backend: &B,
+    call: &CallContext,
     start: &std::path::Path,
     request: crate::TagRequest,
     operation_id: impl Into<String>,
 ) -> ModelResult<crate::TagResponse>
 where
-    B: GitBackend + MergeAuthorityBackend + Sync,
+    B: GitBackend + RemoteGit + MergeAuthorityBackend + Sync,
 {
-    handle_tag_in(services, backend, start, request, operation_id)
+    handle_tag_in(services, backend, call, start, request, operation_id)
 }
 
 /// Execute a tag operation with composed services on any backend. The body
@@ -50,18 +54,28 @@ where
 pub(crate) fn handle_tag_in<B>(
     services: &crate::operation_context::OperationServices,
     backend: &B,
+    call: &CallContext,
     start: &std::path::Path,
     request: crate::TagRequest,
     operation_id: impl Into<String>,
 ) -> ModelResult<crate::TagResponse>
 where
-    B: GitBackend + Sync,
+    B: GitBackend + RemoteGit + Sync,
 {
+    let _heard = hear(call);
     let start = invocation_start(start, &request.meta)?;
     let context = OperationRequest::Tag(request.clone()).context(operation_id.into())?;
     let scoped_backend = backend.with_transport(&start, request.meta.transport.as_ref())?;
     let backend = scoped_backend.as_ref().unwrap_or(backend);
     let error_context = context.clone();
+    let mut done = Vec::new();
+    let label = match request.op {
+        crate::TagOp::Create => "Already tagged",
+        crate::TagOp::Delete => "Already deleted in",
+        crate::TagOp::List => "Already listed",
+        crate::TagOp::Push => "Already pushed",
+        crate::TagOp::Fetch => "Already fetched",
+    };
     let result: ModelResult<crate::TagResponse> = (|| {
         let dry_run = request.meta.dry_run.unwrap_or(false);
         let (_access, root) = if request.op == crate::TagOp::List {
@@ -120,7 +134,7 @@ where
             let remote = request.remote.as_deref().unwrap_or("origin");
             push_plans
                 .iter()
-                .map(|(repo, refspec)| backend.prepare_push(repo, remote, refspec))
+                .map(|(repo, refspec)| backend.prepare_push(call, repo, remote, refspec))
                 .collect::<ModelResult<Vec<_>>>()?
         } else {
             Vec::new()
@@ -178,21 +192,29 @@ where
                         targets.push(fan_out::Target::named(backend, repo, remote, None));
                     }
                 }
-                fan_out::each(&request, &root, targets, |repo, plan| match plan {
-                    Some(plan) => backend
-                        .ls_remote_url(repo, &plan.url, &plan.remote, Some(repo))
-                        .map(|_| ()),
-                    None => super::publication::preflight_remote(
-                        backend,
-                        repo,
-                        remote,
-                        request.op == crate::TagOp::Delete,
-                    ),
-                })?;
+                fan_out::each(
+                    &request,
+                    &root,
+                    targets,
+                    &mut Vec::new(),
+                    |repo, plan| match plan {
+                        Some(plan) => backend
+                            .ls_remote_url(call, repo, &plan.url, &plan.remote, Some(repo))
+                            .map(|_| ()),
+                        None => super::publication::preflight_remote(
+                            backend,
+                            call,
+                            repo,
+                            remote,
+                            request.op == crate::TagOp::Delete,
+                        ),
+                    },
+                )?;
                 for (repo, refspec) in &push_plans {
                     if repo == &root {
                         super::publication::preflight_dependencies(
                             backend,
+                            call,
                             &root,
                             &crate::PushRequest {
                                 meta: request.meta.clone(),
@@ -222,6 +244,7 @@ where
                     return ok_envelope(context);
                 }
                 for repo in &repos {
+                    check(call)?;
                     // Tag a repo only if it has a commit (skip unborn) and does not already carry the
                     // tag — keeping create idempotent and symmetric with delete/push.
                     if backend.is_repository(repo)?
@@ -236,6 +259,7 @@ where
                                 request.signed.unwrap_or(false),
                             )
                             .map_err(tag_error)?;
+                        done.push(fan_out::name(&root, repo));
                     }
                 }
                 ok_envelope(context)
@@ -253,21 +277,24 @@ where
                         let delete_refspec = format!(":refs/tags/{git_name}");
                         for member_root in &member_roots {
                             if backend.is_repository(member_root)?
-                                && remote_has_tag(backend, member_root, remote, &git_name)?
+                                && remote_has_tag(backend, call, member_root, remote, &git_name)?
                             {
                                 backend
-                                    .push(member_root, remote, &delete_refspec)
+                                    .push(call, member_root, remote, &delete_refspec)
                                     .map_err(tag_error)?;
+                                done.push(fan_out::name(&root, member_root));
                             }
                         }
                         ok_envelope(context)
                     }
                     None => {
                         for repo in &repos {
+                            check(call)?;
                             if backend.is_repository(repo)?
                                 && backend.tag_list(repo)?.contains(&git_name)
                             {
                                 backend.tag_delete(repo, &git_name).map_err(tag_error)?;
+                                done.push(fan_out::name(&root, repo));
                             }
                         }
                         ok_envelope(context)
@@ -283,9 +310,10 @@ where
                             targets.push(fan_out::Target::named(backend, member_root, remote, ()));
                         }
                     }
-                    let advertised = fan_out::each(&request, &root, targets, |repo, _| {
-                        backend.ls_remote(repo, remote).map_err(tag_error)
-                    })?;
+                    let advertised =
+                        fan_out::each(&request, &root, targets, &mut done, |repo, _| {
+                            backend.ls_remote(call, repo, remote).map_err(tag_error)
+                        })?;
                     let mut counts: BTreeMap<String, i64> = BTreeMap::new();
                     for advertised in advertised.iter().flatten() {
                         if let Some(name) = remote_tag_name(&advertised.name) {
@@ -333,15 +361,16 @@ where
                         });
                     }
                 }
-                fan_out::each(&request, &root, members, |repo, plans| {
+                fan_out::each(&request, &root, members, &mut done, |repo, plans| {
                     for plan in &plans {
-                        backend.push_prepared(repo, plan).map_err(tag_error)?;
+                        backend.push_prepared(call, repo, plan).map_err(tag_error)?;
                     }
                     Ok(())
                 })?;
                 for (refspec, plan) in root_pushes {
                     super::publication::checked_root_request(
                         backend,
+                        call,
                         &root,
                         &crate::PushRequest {
                             meta: request.meta.clone(),
@@ -352,7 +381,9 @@ where
                         &BTreeMap::new(),
                         &super::publication::ReadPreflight::default(),
                     )?;
-                    backend.push_prepared(&root, &plan).map_err(tag_error)?;
+                    backend
+                        .push_prepared(call, &root, &plan)
+                        .map_err(tag_error)?;
                 }
                 ok_envelope(context)
             }
@@ -368,9 +399,9 @@ where
                         targets.push(fan_out::Target::named(backend, member_root, remote, ()));
                     }
                 }
-                fan_out::each(&request, &root, targets, |repo, _| {
+                fan_out::each(&request, &root, targets, &mut done, |repo, _| {
                     backend
-                        .tag_fetch(repo, remote)
+                        .tag_fetch(call, repo, remote)
                         .map(|_| ())
                         .map_err(tag_error)
                 })?;
@@ -379,6 +410,7 @@ where
         }
     })();
     result
+        .map_err(|error| listed(error, label, &done))
         .map_err(|error| super::publication::attach_transport_error(backend, error, &error_context))
         .map(|mut response| {
             super::publication::attach_transport(backend, &mut response.response);
@@ -396,15 +428,16 @@ fn remote_tag_name(ref_name: &str) -> Option<String> {
 }
 
 /// Whether `remote` advertises `refs/tags/<git_name>`.
-fn remote_has_tag<B: GitBackend>(
+fn remote_has_tag<B: GitBackend + RemoteGit>(
     backend: &B,
+    call: &CallContext,
     path: &std::path::Path,
     remote: &str,
     git_name: &str,
 ) -> ModelResult<bool> {
     let target = format!("refs/tags/{git_name}");
     Ok(backend
-        .ls_remote(path, remote)
+        .ls_remote(call, path, remote)
         .map_err(tag_error)?
         .iter()
         .any(|advertised| advertised.name == target))

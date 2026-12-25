@@ -6,6 +6,7 @@
 //! removed ignored-entry replacement (rows 17 to 34 of rounds 1 to 5) and one per
 //! counterexample of the round-5 State review (F1 to F3). Same fixture as the parent
 //! rows; real Git only.
+use crate::test_backend::call;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -198,6 +199,7 @@ fn row17c_dry_run_refuses_an_ignored_entry_and_mutates_nothing() {
     let dry_run = |force: bool| {
         handle_pull_head(
             &Git2Backend::new(),
+            &call(),
             &ws.root,
             pull_request(SyncBehavior::FfOnly, force, true),
             "op_pull_dry",
@@ -218,6 +220,7 @@ fn row17c_dry_run_refuses_an_ignored_entry_and_mutates_nothing() {
     let before = snapshot(&ws);
     handle_pull_head(
         &Git2Backend::new(),
+        &call(),
         &ws.root,
         pull_request(SyncBehavior::FfOnly, false, true),
         "op_pull_dry",

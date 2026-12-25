@@ -4,7 +4,9 @@
 use std::path::Path;
 
 use crate::artifact::{self, LockArtifact, ManifestArtifact};
-use crate::git::{GitBackend, GitMergeSimulation, GitPreparedMerge, GitPullUpdate};
+use crate::git::{
+    CallContext, GitBackend, GitMergeSimulation, GitPreparedMerge, GitPullUpdate, RemoteGit,
+};
 use crate::model::{ErrorCode, ModelError, ModelResult};
 use crate::workspace::WORKSPACE_MANIFEST;
 
@@ -111,18 +113,20 @@ impl RootPullPlan {
     }
 }
 
-pub(crate) fn plan_root_pull<B: GitBackend + GitPullUpdate>(
+pub(crate) fn plan_root_pull<B: GitBackend + RemoteGit + GitPullUpdate>(
     backend: &B,
+    call: &CallContext,
     root: &Path,
     policy: Option<&crate::OperationPolicy>,
     manifest: ManifestArtifact,
     lock: LockArtifact,
 ) -> ModelResult<RootPullPlan> {
-    plan_root_pull_inner(backend, root, policy, manifest, lock).map_err(root_context)
+    plan_root_pull_inner(backend, call, root, policy, manifest, lock).map_err(root_context)
 }
 
-fn plan_root_pull_inner<B: GitBackend + GitPullUpdate>(
+fn plan_root_pull_inner<B: GitBackend + RemoteGit + GitPullUpdate>(
     backend: &B,
+    call: &CallContext,
     root: &Path,
     policy: Option<&crate::OperationPolicy>,
     manifest: ManifestArtifact,
@@ -156,7 +160,7 @@ fn plan_root_pull_inner<B: GitBackend + GitPullUpdate>(
     pull_dirty_guard(sync, &backend.status(root)?, policy, "workspace root")?;
     let fallback_lock = read_lock_or_empty(root, &manifest.workspace.id)?;
 
-    backend.fetch(root, &remote)?;
+    backend.fetch(call, root, &remote)?;
     let remote_ref = format!("refs/remotes/{remote}/{branch}");
     let remote_commit = backend
         .read_ref(root, &remote_ref)?

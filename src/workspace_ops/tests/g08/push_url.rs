@@ -6,6 +6,7 @@
 //! through a named remote, `Git2Backend::push` and `prepare_push` with
 //! `push_prepared`, against local bare remotes, and check where the commit
 //! landed.
+use crate::git::RemoteGit;
 use std::path::{Path, PathBuf};
 
 use crate::git::{Git2Backend, GitBackend};
@@ -89,10 +90,16 @@ impl SplitRemote {
     fn push(&self, via_plan: bool) -> crate::model::ModelResult<()> {
         let refspec = "refs/heads/main:refs/heads/main";
         if via_plan {
-            let plan = self.backend.prepare_push(&self.work, "origin", refspec)?;
-            self.backend.push_prepared(&self.work, &plan).map(drop)
+            let plan = self
+                .backend
+                .prepare_push(&call(), &self.work, "origin", refspec)?;
+            self.backend
+                .push_prepared(&call(), &self.work, &plan)
+                .map(drop)
         } else {
-            self.backend.push(&self.work, "origin", refspec).map(drop)
+            self.backend
+                .push(&call(), &self.work, "origin", refspec)
+                .map(drop)
         }
     }
 
@@ -278,7 +285,7 @@ fn pushes_with_fetch_refspecs(layout: &[&str], push_url: bool) -> Vec<PushStep> 
     .map(|refspec| {
         let pushed = remotes
             .backend
-            .push(&remotes.work, "origin", refspec)
+            .push(&call(), &remotes.work, "origin", refspec)
             .map(drop)
             .map_err(|error| error.message);
         (

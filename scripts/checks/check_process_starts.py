@@ -25,7 +25,9 @@ FIXTURES = 'crates/local-testrepo'
 LEXEMES = re.compile(r'''//[^\n]*|(?P<block>/\*)|\b[bc]?r(\#*)".*?"\2|\b[bc]?"(?:\\.|[^"\\])*"|"(?:\\.|[^"\\])*"
     |b?'(?:\\(?:u\{\w*\}|x\w\w|.)|[^\\'\n])'|(?P<token>\w+|::|\S)''', re.S | re.X)
 TEST_NAMES = {'tests', 'test_support'}
-SYSTEM_CALL = re.compile(r'CreateProcess\w*|ShellExecute\w*|WinExec|posix_spawnp?|v?fork|exec[lv]\w*')
+# The last two are git2's own helper code, which starts a shell. gwz-credentials is used instead.
+SYSTEM_CALL = re.compile(r'CreateProcess\w*|ShellExecute\w*|WinExec|posix_spawnp?|v?fork|exec[lv]\w*'
+                         r'|credential_helper|CredentialHelper')
 PYTHON_MODULES = {'subprocess', 'multiprocessing', 'pty', '_winapi', '_posixsubprocess'}
 PYTHON_CALLS = re.compile(r'system|popen|startfile|posix_spawnp?|fork|forkpty|(exec|spawn)[lv]\w*|create_subprocess_\w+')
 # Whatever they are called on, or imported from.

@@ -19,7 +19,9 @@
 use std::path::{Path, PathBuf};
 
 use crate::artifact::{self, ManifestMember};
-use crate::git::{GitBackend, GitHeadState, MergeAuthorityBackend, git_host};
+use crate::git::{
+    CallContext, GitBackend, GitHeadState, MergeAuthorityBackend, RemoteGit, check, git_host, hear,
+};
 use crate::model::{ErrorCode, ModelError, ModelResult};
 use crate::operation::{
     EventEmitter, EventSink, NullSink, OperationRequest, par_map_per_host, resolve_jobs,
@@ -33,42 +35,46 @@ use super::*;
 
 pub fn handle_fetch<B>(
     backend: &B,
+    call: &CallContext,
     start: &Path,
     request: crate::FetchRequest,
     operation_id: impl Into<String>,
 ) -> ModelResult<crate::FetchResponse>
 where
-    B: GitBackend + MergeAuthorityBackend + Sync,
+    B: GitBackend + RemoteGit + MergeAuthorityBackend + Sync,
 {
-    handle_fetch_with_events(backend, start, request, operation_id, &NullSink)
+    handle_fetch_with_events(backend, call, start, request, operation_id, &NullSink)
 }
 
 pub fn handle_fetch_with_events<B>(
     backend: &B,
+    call: &CallContext,
     start: &Path,
     request: crate::FetchRequest,
     operation_id: impl Into<String>,
     events: &dyn EventSink,
 ) -> ModelResult<crate::FetchResponse>
 where
-    B: GitBackend + MergeAuthorityBackend + Sync,
+    B: GitBackend + RemoteGit + MergeAuthorityBackend + Sync,
 {
     let start = invocation_start(start, &request.meta)?;
     let scoped_backend = backend.with_transport(&start, request.meta.transport.as_ref())?;
     let backend = scoped_backend.as_ref().unwrap_or(backend);
-    handle_fetch_with_events_in(backend, &start, request, operation_id, events)
+    handle_fetch_with_events_in(backend, call, &start, request, operation_id, events)
 }
 
 pub(crate) fn handle_fetch_with_events_in<B>(
     backend: &B,
+    call: &CallContext,
     start: &Path,
     request: crate::FetchRequest,
     operation_id: impl Into<String>,
     events: &dyn EventSink,
 ) -> ModelResult<crate::FetchResponse>
 where
-    B: GitBackend + Sync,
+    B: GitBackend + RemoteGit + Sync,
 {
+    let _heard = hear(call);
     let context = OperationRequest::Fetch(request.clone()).context(operation_id.into())?;
     let error_context = context.clone();
     let result: ModelResult<crate::FetchResponse> = (|| {
@@ -136,8 +142,11 @@ where
             per_host,
             |target| target.host.clone(),
             |target| {
+                if let Err(error) = check(call) {
+                    return target.failed_row(&error);
+                }
                 emitter.member_started(&target.member_id, &target.member_path);
-                let row = fetch_one(backend, &target);
+                let row = fetch_one(backend, call, &target);
                 emitter.member_finished(&target.member_id, &target.member_path);
                 row
             },
@@ -340,6 +349,13 @@ impl FetchTarget {
         }
     }
 
+    fn failed_row(&self, error: &ModelError) -> FetchRow {
+        FetchRow {
+            member: self.member_response(crate::MemberStatus::Failed, Some(error)),
+            summary: self.row(crate::FetchResult::Failed),
+        }
+    }
+
     fn member_response(
         &self,
         status: crate::MemberStatus,
@@ -377,9 +393,9 @@ pub(crate) struct FetchRow {
 
 /// Contact one repository: read the tracking ref, fetch, read it again, and
 /// count. Never returns `Err` — a failure is this repository's row.
-fn fetch_one<B>(backend: &B, target: &FetchTarget) -> FetchRow
+fn fetch_one<B>(backend: &B, call: &CallContext, target: &FetchTarget) -> FetchRow
 where
-    B: GitBackend,
+    B: GitBackend + RemoteGit,
 {
     if let Some(error) = &target.refusal {
         return FetchRow {
@@ -394,7 +410,7 @@ where
         };
     };
     let upstream = format!("refs/remotes/{remote}/{branch}");
-    match contact(backend, target, remote, &upstream) {
+    match contact(backend, call, target, remote, &upstream) {
         Ok(mut summary) => {
             let status = if summary.result == crate::FetchResult::Updated {
                 crate::MemberStatus::Ok
@@ -407,25 +423,23 @@ where
                 summary,
             }
         }
-        Err(error) => FetchRow {
-            member: target.member_response(crate::MemberStatus::Failed, Some(&error)),
-            summary: target.row(crate::FetchResult::Failed),
-        },
+        Err(error) => target.failed_row(&error),
     }
 }
 
 /// The network half, isolated so every error it can produce lands on one row.
 fn contact<B>(
     backend: &B,
+    call: &CallContext,
     target: &FetchTarget,
     remote: &str,
     upstream: &str,
 ) -> ModelResult<crate::FetchRepoSummary>
 where
-    B: GitBackend,
+    B: GitBackend + RemoteGit,
 {
     let before = backend.read_ref(&target.path, upstream)?;
-    backend.fetch(&target.path, remote)?;
+    backend.fetch(call, &target.path, remote)?;
     let after = backend.read_ref(&target.path, upstream)?;
     let result = if before == after {
         crate::FetchResult::Unchanged

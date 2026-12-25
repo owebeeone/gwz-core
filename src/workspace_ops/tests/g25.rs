@@ -1,3 +1,5 @@
+use crate::git::RemoteGit;
+use crate::test_backend::{CloneRepo as _, call};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -35,10 +37,12 @@ fn seed_root_fast_forward(backend: &Git2Backend, root: &Path) -> RootFastForward
         .add_remote(root, "origin", bare.to_str().unwrap())
         .unwrap();
     backend
-        .push(root, "origin", "refs/heads/main:refs/heads/main")
+        .push(&call(), root, "origin", "refs/heads/main:refs/heads/main")
         .unwrap();
     let peer = temp.path().join("peer");
-    backend.clone_repo(bare.to_str().unwrap(), &peer).unwrap();
+    backend
+        .clone_repo(&call(), bare.to_str().unwrap(), &peer)
+        .unwrap();
     let remote = commit_file(
         &peer,
         "remote-root.txt",
@@ -48,7 +52,7 @@ fn seed_root_fast_forward(backend: &Git2Backend, root: &Path) -> RootFastForward
     )
     .unwrap();
     backend
-        .push(&peer, "origin", "refs/heads/main:refs/heads/main")
+        .push(&call(), &peer, "origin", "refs/heads/main:refs/heads/main")
         .unwrap();
     RootFastForward {
         _temp: temp,
@@ -66,7 +70,9 @@ fn seed_behind_member(
     let fixture = RemoteFixture::new(fixture_name);
     let base = fixture.commit_and_push("README.md", "base\n", "base", backend);
     let member = root.join(path);
-    backend.clone_repo(fixture.remote_url(), &member).unwrap();
+    backend
+        .clone_repo(&call(), fixture.remote_url(), &member)
+        .unwrap();
     let remote = fixture.commit_and_push("README.md", "remote\n", "remote", backend);
     (fixture, base, remote)
 }
@@ -80,7 +86,9 @@ fn seed_clean_diverged_member(
     let fixture = RemoteFixture::new(fixture_name);
     let base = fixture.commit_and_push("README.md", "base\n", "base", backend);
     let member = root.join(path);
-    backend.clone_repo(fixture.remote_url(), &member).unwrap();
+    backend
+        .clone_repo(&call(), fixture.remote_url(), &member)
+        .unwrap();
     let local = commit_file(
         &member,
         "local.txt",
@@ -166,6 +174,7 @@ fn final_pull_barrier_rejects_late_member_ref_drift_before_any_local_mutation() 
 
     let error = handle_pull_head(
         &backend,
+        &call(),
         temp.path(),
         merge_request_for(Vec::new()),
         "op_pull",
@@ -238,6 +247,7 @@ fn pull_executes_the_frozen_source_when_remote_ref_moves_after_the_barrier() {
 
     let response = handle_pull_head(
         &backend,
+        &call(),
         temp.path(),
         merge_request_for(vec!["mem_app"]),
         "op_pull",
@@ -307,6 +317,7 @@ fn mixed_pull_executes_frozen_root_and_member_sources_after_remote_refs_move() {
 
     let response = handle_pull_head(
         &backend,
+        &call(),
         temp.path(),
         merge_request_for(Vec::new()),
         "op_pull",
@@ -366,7 +377,9 @@ fn up_to_date_member_is_rechecked_during_execution_with_member_context() {
     let fixture = RemoteFixture::new("pull-up-to-date-execution-race-member");
     let base = fixture.commit_and_push("README.md", "base\n", "base", &backend);
     let member = temp.path().join("repos/app");
-    backend.clone_repo(fixture.remote_url(), &member).unwrap();
+    backend
+        .clone_repo(&call(), fixture.remote_url(), &member)
+        .unwrap();
     let raced = commit_file(
         &member,
         "raced.txt",
@@ -389,6 +402,7 @@ fn up_to_date_member_is_rechecked_during_execution_with_member_context() {
 
     let response = handle_pull_head(
         &backend,
+        &call(),
         temp.path(),
         merge_request_for(vec!["mem_app"]),
         "op_pull",
@@ -447,6 +461,7 @@ fn final_pull_barrier_reports_target_branch_drift_with_member_context() {
 
     let error = handle_pull_head(
         &backend,
+        &call(),
         temp.path(),
         merge_request_for(vec!["mem_app"]),
         "op_pull",
@@ -478,7 +493,7 @@ fn seed_root_ahead(backend: &Git2Backend, root: &Path) -> RootAhead {
         .add_remote(root, "origin", bare.to_str().unwrap())
         .unwrap();
     backend
-        .push(root, "origin", "refs/heads/main:refs/heads/main")
+        .push(&call(), root, "origin", "refs/heads/main:refs/heads/main")
         .unwrap();
     let local = commit_file(
         root,
@@ -504,7 +519,9 @@ fn seed_ahead_member(
     let fixture = RemoteFixture::new(fixture_name);
     let base = fixture.commit_and_push("README.md", "base\n", "base", backend);
     let member = root.join(path);
-    backend.clone_repo(fixture.remote_url(), &member).unwrap();
+    backend
+        .clone_repo(&call(), fixture.remote_url(), &member)
+        .unwrap();
     let local = commit_file(
         &member,
         "local.txt",
@@ -529,11 +546,16 @@ fn an_ahead_only_root_is_up_to_date_for_ff_and_merge_pulls() {
         (crate::SyncBehavior::Rebase, "op_pull_rebase"),
         (crate::SyncBehavior::DriverSelected, "op_pull_driver"),
     ] {
-        let response =
-            handle_pull_head(&backend, temp.path(), pull_head_request_with_sync(sync), op)
-                .unwrap_or_else(|error| {
-                    panic!("ahead-only root refused under {sync:?}: {}", error.message)
-                });
+        let response = handle_pull_head(
+            &backend,
+            &call(),
+            temp.path(),
+            pull_head_request_with_sync(sync),
+            op,
+        )
+        .unwrap_or_else(|error| {
+            panic!("ahead-only root refused under {sync:?}: {}", error.message)
+        });
         assert_eq!(
             response.response.meta.aggregate_status,
             crate::AggregateStatus::Noop,
@@ -556,6 +578,7 @@ fn an_ahead_only_root_is_up_to_date_for_ff_and_merge_pulls() {
 
     handle_pull_head(
         &backend,
+        &call(),
         temp.path(),
         pull_head_request_with_sync(crate::SyncBehavior::Reset),
         "op_pull_reset",
@@ -586,14 +609,19 @@ fn an_ahead_only_member_is_up_to_date_for_ff_and_merge_pulls() {
         (crate::SyncBehavior::Rebase, "op_pull_rebase"),
         (crate::SyncBehavior::DriverSelected, "op_pull_driver"),
     ] {
-        let response =
-            handle_pull_head(&backend, temp.path(), pull_head_request_with_sync(sync), op)
-                .unwrap_or_else(|error| {
-                    panic!(
-                        "ahead-only member refused under {sync:?}: {}",
-                        error.message
-                    )
-                });
+        let response = handle_pull_head(
+            &backend,
+            &call(),
+            temp.path(),
+            pull_head_request_with_sync(sync),
+            op,
+        )
+        .unwrap_or_else(|error| {
+            panic!(
+                "ahead-only member refused under {sync:?}: {}",
+                error.message
+            )
+        });
         assert_eq!(
             response.response.meta.aggregate_status,
             crate::AggregateStatus::Noop,
@@ -618,6 +646,7 @@ fn an_ahead_only_member_is_up_to_date_for_ff_and_merge_pulls() {
 
     handle_pull_head(
         &backend,
+        &call(),
         temp.path(),
         pull_head_request_with_sync(crate::SyncBehavior::Reset),
         "op_pull_reset",

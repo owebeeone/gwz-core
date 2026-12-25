@@ -322,6 +322,7 @@ dependencies = [
  "git2",
  "gwz-connect",
  "gwz-copy-contract",
+ "gwz-credentials",
  "gwz-family-model",
  "gwz-family-store",
  "gwz-family-store-contract",
@@ -352,6 +353,15 @@ dependencies = [
  "url",
  "windows-sys 0.61.2",
  "yaml-rust2",
+]
+
+[[package]]
+name = "gwz-credentials"
+version = "0.1.0"
+dependencies = [
+ "cfg-if",
+ "gwz-connect",
+ "gwz-process",
 ]
 
 [[package]]

@@ -1,5 +1,7 @@
 //! S2.4 requirement-row tests for stateless commit-log group assembly.
 
+use crate::git::RemoteGit;
+use crate::test_backend::call;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -683,11 +685,17 @@ impl CommitWorkspaceFixture {
             .add_remote(&source, "origin", self.remote.to_str().unwrap())
             .unwrap();
         backend
-            .push(&source, "origin", "refs/heads/main:refs/heads/main")
+            .push(
+                &call(),
+                &source,
+                "origin",
+                "refs/heads/main:refs/heads/main",
+            )
             .unwrap();
 
         handle_init_from_sources(
             backend,
+            &call(),
             &self.base,
             crate::InitFromSourcesRequest {
                 meta: request_meta(),

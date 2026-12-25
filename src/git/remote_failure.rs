@@ -17,8 +17,18 @@ use super::error_text;
 /// The error for a failed libgit2 call to a remote. Every such call uses it,
 /// through its `TransportAttempt`, which knows whether a credential was offered.
 pub(crate) fn remote_error(error: git2::Error, credential_offered: bool) -> ModelError {
-    let code = kind(&error, credential_offered).map_or(ErrorCode::GitCommandFailed, code);
+    let code = match (error.code(), error.class()) {
+        // An address that cannot be used (`util/net.c:178`, and gwz's own check).
+        (GitCode::InvalidSpec, ErrorClass::Net) => ErrorCode::InvalidRequest,
+        _ => kind(&error, credential_offered).map_or(ErrorCode::GitCommandFailed, code),
+    };
     ModelError::new(code, error_text::message(&error, None))
+}
+
+/// Whether libgit2 refused to follow a redirect to another host, or to an address
+/// that is less safe (`util/net.c:963`, `:973`).
+pub(crate) fn leads_elsewhere(error: &git2::Error) -> bool {
+    error.class() == ErrorClass::Net && error.message().starts_with("cannot redirect from '")
 }
 
 /// The wire code of each kind of failure.

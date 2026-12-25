@@ -1,3 +1,4 @@
+use crate::test_backend::{CloneRepo as _, call};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -35,6 +36,7 @@ pub(crate) fn init_from_sources_can_create_workspace_clone_local_urls_and_write_
     let events = CollectingSink::default();
     let response = handle_init_from_sources(
         &backend,
+        &call(),
         temp.path(),
         crate::InitFromSourcesRequest {
             meta: request_meta(),
@@ -115,6 +117,7 @@ pub(crate) fn init_rolls_back_fresh_clones_on_mid_batch_failure() {
 
     let result = handle_init_from_sources(
         &backend,
+        &call(),
         temp.path(),
         crate::InitFromSourcesRequest {
             meta: request_meta(),
@@ -171,6 +174,7 @@ pub(crate) fn materialize_lock_clones_missing_member_and_checks_out_recorded_com
     let events = CollectingSink::default();
     let response = handle_materialize(
         &backend,
+        &call(),
         temp.path(),
         materialize_lock_request(false),
         "op_materialize",
@@ -249,6 +253,7 @@ fn materialize_uses_the_named_fetch_remote_for_clone_identity() {
     });
     let result = handle_materialize(
         &backend,
+        &call(),
         temp.path(),
         request,
         "materialize",
@@ -263,6 +268,7 @@ fn materialize_uses_the_named_fetch_remote_for_clone_identity() {
     // registered under the manifest's fetch name rather than a guessed origin.
     handle_materialize(
         &backend,
+        &call(),
         temp.path(),
         materialize_lock_request(false),
         "ordinary",
@@ -291,6 +297,7 @@ pub(crate) fn clone_workspace_clones_root_and_materializes_missing_members() {
         let target = temp.path().join(format!("invalid-{token}"));
         let result = handle_clone_workspace(
             &backend,
+            &call(),
             crate::RequestMeta {
                 selection: Some(crate::Selection {
                     targets: vec![token.into()],
@@ -327,6 +334,7 @@ pub(crate) fn clone_workspace_clones_root_and_materializes_missing_members() {
     };
     let invalid = handle_clone_workspace(
         &backend,
+        &call(),
         invalid_meta,
         source_ws.to_str().unwrap(),
         invalid_target.to_str().unwrap(),
@@ -345,6 +353,7 @@ pub(crate) fn clone_workspace_clones_root_and_materializes_missing_members() {
     let events = CollectingSink::default();
     let response = handle_clone_workspace(
         &backend,
+        &call(),
         request_meta(),
         source_ws.to_str().unwrap(),
         target.to_str().unwrap(),
@@ -412,12 +421,17 @@ pub(crate) fn materialize_lock_blocks_dirty_member_by_default() {
     let second = fixture.commit_and_push("README.md", "two", "second", &backend);
     write_materialize_fixture(temp.path(), fixture.remote_url(), &first);
     backend
-        .clone_repo(fixture.remote_url(), &temp.path().join("repos/app"))
+        .clone_repo(
+            &call(),
+            fixture.remote_url(),
+            &temp.path().join("repos/app"),
+        )
         .unwrap();
     fs::write(temp.path().join("repos/app/README.md"), "dirty").unwrap();
 
     let err = handle_materialize(
         &backend,
+        &call(),
         temp.path(),
         materialize_lock_request(false),
         "op_materialize",
@@ -442,11 +456,16 @@ pub(crate) fn materialize_lock_keeps_tracking_member_on_head_and_dry_run_does_no
     let second = fixture.commit_and_push("README.md", "two", "second", &backend);
     write_materialize_fixture(temp.path(), fixture.remote_url(), &first);
     backend
-        .clone_repo(fixture.remote_url(), &temp.path().join("repos/app"))
+        .clone_repo(
+            &call(),
+            fixture.remote_url(),
+            &temp.path().join("repos/app"),
+        )
         .unwrap();
 
     let dry_run = handle_materialize(
         &backend,
+        &call(),
         temp.path(),
         materialize_lock_request(true),
         "op_materialize",
@@ -471,6 +490,7 @@ pub(crate) fn materialize_lock_keeps_tracking_member_on_head_and_dry_run_does_no
 
     handle_materialize(
         &backend,
+        &call(),
         temp.path(),
         materialize_lock_request(false),
         "op_materialize",
@@ -496,6 +516,7 @@ pub(crate) fn materialize_snapshot_rewrites_lock_after_success() {
 
     handle_materialize(
         &backend,
+        &call(),
         temp.path(),
         materialize_named_request(crate::MaterializeTargetKind::Snapshot, "snap_first"),
         "op_materialize",
@@ -553,6 +574,7 @@ pub(crate) fn materialize_rolls_back_fresh_clones_on_mid_batch_failure() {
 
     let result = handle_materialize(
         &backend,
+        &call(),
         temp.path(),
         materialize_lock_request(false),
         "op_materialize",
@@ -582,6 +604,7 @@ pub(crate) fn materialize_restores_onto_saved_branch_not_detached() {
 
     let response = handle_materialize(
         &backend,
+        &call(),
         temp.path(),
         materialize_lock_request(false),
         "op_materialize",
@@ -619,6 +642,7 @@ pub(crate) fn materialize_attaches_at_branch_head_when_lock_pin_lags_upstream() 
 
     handle_materialize(
         &backend,
+        &call(),
         temp.path(),
         materialize_lock_request(false),
         "op_materialize",
@@ -650,7 +674,11 @@ pub(crate) fn materialize_detaches_a_diverged_member_preserving_its_branch() {
     let first = fixture.commit_and_push("README.md", "one", "initial", &backend);
     write_materialize_fixture(temp.path(), fixture.remote_url(), &first);
     backend
-        .clone_repo(fixture.remote_url(), &temp.path().join("repos/app"))
+        .clone_repo(
+            &call(),
+            fixture.remote_url(),
+            &temp.path().join("repos/app"),
+        )
         .unwrap();
     // Developer advances main past the lock commit.
     let first_oid = git2::Oid::from_str(&first).unwrap();
@@ -659,6 +687,7 @@ pub(crate) fn materialize_detaches_a_diverged_member_preserving_its_branch() {
 
     handle_materialize(
         &backend,
+        &call(),
         temp.path(),
         materialize_lock_request(false),
         "op_materialize",
@@ -721,7 +750,7 @@ pub(crate) fn materialize_snapshot_fixture(root: &Path, backend: &Git2Backend) -
     let second = fixture.commit_and_push("README.md", "two", "second", backend);
     write_materialize_fixture(root, fixture.remote_url(), &second);
     backend
-        .clone_repo(fixture.remote_url(), &root.join("repos/app"))
+        .clone_repo(&call(), fixture.remote_url(), &root.join("repos/app"))
         .unwrap();
     let snapshot_members = std::collections::BTreeMap::from([(
         "mem_app".to_owned(),

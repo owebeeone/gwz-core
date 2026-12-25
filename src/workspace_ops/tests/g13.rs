@@ -1,3 +1,4 @@
+use crate::test_backend::call;
 use std::fs;
 use std::path::Path;
 
@@ -38,6 +39,7 @@ pub(crate) fn init_one_member_workspace(
     let events = CollectingSink::default();
     handle_init_from_sources(
         backend,
+        &call(),
         temp,
         crate::InitFromSourcesRequest {
             meta: request_meta(),

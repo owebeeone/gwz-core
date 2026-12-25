@@ -1,7 +1,9 @@
 use std::path::Path;
 
 use crate::artifact::{self};
-use crate::git::{GitBackend, GitPullUpdate, MergeAuthorityBackend};
+use crate::git::{
+    CallContext, GitBackend, GitPullUpdate, MergeAuthorityBackend, RemoteGit, check, hear, listed,
+};
 use crate::model::{ErrorCode, ModelError, ModelResult};
 use crate::operation::{EventEmitter, EventSink, NullSink, OpenMergeCommand, OperationRequest};
 
@@ -11,7 +13,7 @@ use super::super::pull_head_plan::{PullHeadPlan, pull_aggregate_status, pull_res
 use super::super::*;
 use super::integrate::integrate_pull;
 use super::member_preflight::pull_fetch_remote_name;
-use super::member_validation::pull_head_preflight;
+use super::member_validation::{FETCHED_ONLY, pull_head_preflight};
 use super::root_lock::pull_root_remote_name;
 
 /// The row of a member the root update registers that is not materialized here.
@@ -46,44 +48,56 @@ fn unmaterialized_response(
 
 pub fn handle_pull_head<B>(
     backend: &B,
+    call: &CallContext,
     start: &Path,
     request: crate::PullHeadRequest,
     operation_id: impl Into<String>,
 ) -> ModelResult<crate::PullHeadResponse>
 where
-    B: GitBackend + MergeAuthorityBackend + GitPullUpdate + Sync,
+    B: GitBackend + RemoteGit + MergeAuthorityBackend + GitPullUpdate + Sync,
 {
-    handle_pull_head_with_events(backend, start, request, operation_id, &NullSink)
+    handle_pull_head_with_events(backend, call, start, request, operation_id, &NullSink)
 }
 
 pub fn handle_pull_head_with_events<B>(
     backend: &B,
+    call: &CallContext,
     start: &Path,
     request: crate::PullHeadRequest,
     operation_id: impl Into<String>,
     events: &dyn EventSink,
 ) -> ModelResult<crate::PullHeadResponse>
 where
-    B: GitBackend + MergeAuthorityBackend + GitPullUpdate + Sync,
+    B: GitBackend + RemoteGit + MergeAuthorityBackend + GitPullUpdate + Sync,
 {
     let start = invocation_start(start, &request.meta)?;
     let scoped_backend = backend.with_transport(&start, request.meta.transport.as_ref())?;
     let backend = scoped_backend.as_ref().unwrap_or(backend);
     let services = crate::operation_context::OperationServices::for_merge(backend);
-    handle_pull_head_with_events_in(&services, backend, &start, request, operation_id, events)
+    handle_pull_head_with_events_in(
+        &services,
+        backend,
+        call,
+        &start,
+        request,
+        operation_id,
+        events,
+    )
 }
 
 pub(crate) fn handle_pull_head_with_events_in<B>(
     services: &crate::operation_context::OperationServices,
     backend: &B,
+    call: &CallContext,
     start: &Path,
     request: crate::PullHeadRequest,
     operation_id: impl Into<String>,
     events: &dyn EventSink,
 ) -> ModelResult<crate::PullHeadResponse>
 where
-    B: GitBackend + GitPullUpdate + Sync,
+    B: GitBackend + RemoteGit + GitPullUpdate + Sync,
 {
+    let _heard = hear(call);
     let context = OperationRequest::PullHead(request.clone()).context(operation_id.into())?;
     let error_context = context.clone();
     let result: ModelResult<crate::PullHeadResponse> = (|| {
@@ -142,6 +156,7 @@ where
             .then(|| {
                 plan_root_pull(
                     backend,
+                    call,
                     &root,
                     request.meta.policy.as_ref(),
                     manifest_for_selection.clone(),
@@ -193,6 +208,7 @@ where
         if dry_run {
             let plans = pull_head_preflight(
                 backend,
+                call,
                 &root,
                 &manifest,
                 &lock,
@@ -223,6 +239,7 @@ where
         emitter.operation_started();
         let plans = pull_head_preflight(
             backend,
+            call,
             &root,
             &manifest,
             &lock,
@@ -231,9 +248,14 @@ where
             Some(&emitter),
         )?;
         validate_pull_barrier(backend, &root, root_plan.as_ref(), &plans)?;
+        check(call).map_err(|error| {
+            let fetched: Vec<_> = plans.iter().map(|plan| plan.state.path.clone()).collect();
+            listed(error, FETCHED_ONLY, &fetched)
+        })?;
         // Every participant passed every check: from here on the pull mutates.
         let integrated = integrate_pull(
             backend,
+            call,
             &root,
             &manifest,
             lock,

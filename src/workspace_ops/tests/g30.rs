@@ -1,5 +1,7 @@
 //! Remote tag traffic goes member by member through the bounded fan-out.
 
+use crate::git::RemoteGit;
+use crate::test_backend::{CloneRepo as _, call};
 use std::io::Write;
 use std::net::{TcpListener, TcpStream};
 use std::os::unix::fs::PermissionsExt;
@@ -80,11 +82,11 @@ impl Fixture {
                 .add_remote(&source, "origin", remote.to_str().unwrap())
                 .unwrap();
             backend
-                .push(&source, "origin", "HEAD:refs/heads/main")
+                .push(&call(), &source, "origin", "HEAD:refs/heads/main")
                 .unwrap();
             let member = root.join(name);
             backend
-                .clone_repo(remote.to_str().unwrap(), &member)
+                .clone_repo(&call(), remote.to_str().unwrap(), &member)
                 .unwrap();
             handle_add_existing_repo(
                 &backend,
@@ -129,6 +131,7 @@ impl Fixture {
         });
         handle_tag(
             &self.backend,
+            &call(),
             &self.temp.path().join("ws"),
             crate::TagRequest {
                 meta,
