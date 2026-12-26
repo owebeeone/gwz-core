@@ -18,6 +18,7 @@ use git2::transport::{Service as Action, SmartSubtransport, SmartSubtransportStr
 use gwz_connect::{CallContext, Choice, Connector, Exchange, Failure, FailureKind, Service, Shape};
 use gwz_git_url::{Address, Platform, parse};
 
+use super::proxy::ProxySettings;
 use crate::git::gitbackend::transport_observations::TransportAttempt;
 
 /// Ends a conversation when no request follows it; libgit2 writes one each time.
@@ -30,6 +31,8 @@ pub(crate) struct Subtransport {
     pub(crate) shape: Shape,
     pub(crate) call: CallContext,
     pub(crate) choice: Choice,
+    /// What the configuration says about proxies; the address decides which counts.
+    pub(crate) proxies: ProxySettings,
     /// Learns why the call failed, which libgit2 would pass on only as a text.
     pub(crate) attempt: TransportAttempt,
     /// The exchange in use. libgit2 frees its stream before it closes.
@@ -107,6 +110,24 @@ fn contained<T>(act: impl FnOnce() -> Result<T, Failure>) -> Result<T, Failure> 
     })
 }
 
+/// A failure of a setting or of a proxy, with the name of the setting that the proxy
+/// came from: the connector only knows that the configuration named it.
+fn named(failure: Failure, key: Option<String>) -> Failure {
+    let ours = matches!(
+        failure.kind(),
+        FailureKind::BadSetting | FailureKind::ProxyRefused
+    );
+    let Some(key) = key.filter(|_| ours) else {
+        return failure;
+    };
+    let text = format!("{failure}; the proxy is the one that {key} names");
+    let named = Failure::new(failure.kind(), text);
+    match failure.report() {
+        Some(report) => named.with_report(report.clone()),
+        None => named,
+    }
+}
+
 impl Subtransport {
     /// Whatever the end of an exchange brings, the server's answer stands: a push
     /// that it reported as done is done.
@@ -166,8 +187,14 @@ impl SmartSubtransport for Subtransport {
         };
         let address = parse(url, Platform::native());
         let opened = contained(|| {
-            let connector = &self.connector;
-            let exchange = connector.open(&self.call, &address, service, &self.choice)?;
+            let configured = self.proxies.choose(&self.attempt.remote(), url)?;
+            let mut choice = self.choice.clone();
+            let (key, proxy) = configured.unzip();
+            choice.proxy = proxy;
+            let exchange = self
+                .connector
+                .open(&self.call, &address, service, &choice)
+                .map_err(|failure| named(failure, key))?;
             let report = exchange.report();
             self.attempt.reached(&report);
             Ok((exchange, report.transferring))

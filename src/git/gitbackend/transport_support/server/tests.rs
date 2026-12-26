@@ -270,3 +270,51 @@ fn a_number_is_a_host_only_as_everybody_writes_it() {
         server(&format!("https://{host}/a"));
     }
 }
+
+/// Notes the proxy of a call, and refuses it.
+struct Noting(std::sync::Mutex<Vec<Option<String>>>);
+
+impl Connector for Noting {
+    fn shape(&self, _: &Address) -> Option<Shape> {
+        Some(Shape::Requests)
+    }
+
+    fn open(
+        &self,
+        _: &CallContext,
+        _: &Address,
+        _: gwz_connect::Service,
+        choice: &gwz_connect::Choice,
+    ) -> Result<Box<dyn gwz_connect::Exchange>, gwz_connect::Failure> {
+        let proxy = choice.proxy.as_ref().map(|proxy| proxy.0.clone());
+        self.0.lock().unwrap().push(proxy);
+        let kind = gwz_connect::FailureKind::Unreachable;
+        Err(gwz_connect::Failure::new(kind, "not today"))
+    }
+}
+
+/// As with `includeIf "gitdir:..."`, which says nothing before there is a repository.
+#[test]
+fn a_clone_uses_the_proxy_that_only_its_new_repository_knows() {
+    let noting = Arc::new(Noting(Default::default()));
+    let backend = Git2Backend::new().reaching_remotes_through(noting.clone());
+    let call = crate::test_backend::call();
+    let (_folder, repo) = repository();
+    let url = "https://git.invalid/r.git";
+    let operation = crate::TransportOperation::Clone;
+    let attempt = backend
+        .observations
+        .begin(repo.path(), "origin", operation, None);
+    let result = reaching(&backend, &call, None, url, |server| {
+        let mut options = super::super::fetch_options_with_progress(
+            &call, &backend, None, &attempt, server, None,
+        );
+        let mut config = repo.config()?;
+        config.set_str("http.proxy", "http://inside.test")?;
+        let mut remote = server.create(&repo, "origin", url)?;
+        remote.fetch(&["main"], Some(&mut options), None)
+    });
+    assert!(result.is_err());
+    let told = noting.0.lock().unwrap().clone();
+    assert_eq!(told, [Some("http://inside.test".to_owned())]);
+}

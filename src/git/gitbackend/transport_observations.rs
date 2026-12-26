@@ -103,6 +103,11 @@ impl TransportObservations {
 }
 
 impl TransportAttempt {
+    /// The name of the remote that the call is made for.
+    pub(crate) fn remote(&self) -> String {
+        let row = self.row.lock().unwrap_or_else(|error| error.into_inner());
+        row.remote.clone()
+    }
     pub(crate) fn offered(&self, method: crate::TransportCredentialMethod) {
         let mut row = self.row.lock().unwrap_or_else(|error| error.into_inner());
         row.credential_method = method;

@@ -19,6 +19,7 @@ use gwz_credentials::is_certain;
 use gwz_git_url::{Address, Kind, Platform, Problem, parse};
 
 use super::{Git2Backend, go_on};
+use crate::git::remote::proxy::ProxySettings;
 
 /// The address in the settings of a remote whose real one no rule of the user's may
 /// change: the longest `insteadOf` applies, and only the one made for it names all of this.
@@ -37,6 +38,8 @@ pub(crate) struct Server {
     /// Whether redirects lead away from that address.
     pub(crate) elsewhere: bool,
     connector: Option<Arc<dyn Connector>>,
+    /// What the settings say about proxies, for a connector.
+    proxies: Rc<RefCell<ProxySettings>>,
     /// How the connector serves the address, and what this call is made for. They
     /// differ for a clone whose address the settings change.
     served: Rc<Cell<Option<Shape>>>,
@@ -60,7 +63,11 @@ pub(crate) fn reaching<T>(
     };
     match repo {
         Some(repo) => server.set(repo, url)?,
-        None => server.serve(&parse(url, Platform::native())),
+        // A clone has no settings of its own before `create`.
+        None => {
+            server.read_proxies(&git2::Config::open_default()?)?;
+            server.serve(&parse(url, Platform::native()));
+        }
     }
     server.shape = server.served.get();
     let mut result = work(&server);
@@ -139,6 +146,17 @@ impl Server {
     /// The connector that carries this call, and how, unless libgit2 itself does.
     pub(crate) fn route(&self) -> Option<(Arc<dyn Connector>, Shape)> {
         Some((Arc::clone(self.connector.as_ref()?), self.shape?))
+    }
+
+    pub(crate) fn proxies(&self) -> ProxySettings {
+        self.proxies.borrow().clone()
+    }
+
+    fn read_proxies(&self, config: &git2::Config) -> Result<(), git2::Error> {
+        if self.connector.is_some() {
+            *self.proxies.borrow_mut() = ProxySettings::read(config)?;
+        }
+        Ok(())
     }
 
     fn serve(&self, address: &Address) {
@@ -252,6 +270,7 @@ impl Server {
     /// libgit2 and gwz-git-url could read differently is refused.
     pub(crate) fn set(&self, repo: &git2::Repository, url: &str) -> Result<(), git2::Error> {
         self.may_leave.set(may_leave(repo)?);
+        self.read_proxies(&repo.config()?)?;
         let address = parse(url, Platform::native());
         let rest = ["http://", "https://"].into_iter().find_map(|scheme| {
             let start = url.get(..scheme.len())?;

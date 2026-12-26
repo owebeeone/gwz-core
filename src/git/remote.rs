@@ -9,6 +9,7 @@ use super::*;
 use crate::model::ModelResult;
 
 mod native;
+pub(in crate::git) mod proxy;
 mod stop;
 pub(in crate::git) mod subtransport;
 

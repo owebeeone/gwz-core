@@ -232,10 +232,17 @@ pub(crate) fn remote_callbacks<'a>(
                 per_host: backend.per_host,
                 ..Choice::default()
             },
+            proxies: Default::default(),
             attempt: attempt.clone(),
             line: Default::default(),
         };
-        callbacks.smart_transport(shape == Shape::Requests, move |_| Ok(carrier.clone()));
+        let server = server.clone();
+        callbacks.smart_transport(shape == Shape::Requests, move |_| {
+            let mut carrier = carrier.clone();
+            // Only now has a clone its repository, whose settings may be others.
+            carrier.proxies = server.proxies();
+            Ok(carrier)
+        });
     }
     let server = server.clone();
     let attempt = attempt.clone();
