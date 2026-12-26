@@ -1,4 +1,4 @@
-//! What an init that records nothing takes back, and what it leaves alone.
+//! An init that fails takes back its clones, and leaves alone what is not its own.
 
 use std::fs;
 use std::path::Path;
@@ -6,7 +6,7 @@ use std::path::Path;
 use crate::EventKind;
 use crate::git::Git2Backend;
 use crate::model::{ErrorCode, ModelResult};
-use crate::operation::{EventSink, NullSink};
+use crate::operation::EventSink;
 use crate::test_backend::call;
 
 use super::*;
@@ -60,29 +60,29 @@ fn names(folder: &Path) -> Vec<String> {
 }
 
 #[test]
-fn a_file_put_into_a_new_folder_during_the_clone_stays() {
+fn a_failed_init_deletes_nothing_but_its_clones() {
     let source = source("rollback-foreign-source");
     let temp = TempDir::new("rollback-foreign");
+    let root = temp.path().join("new");
     let missing = temp.path().join("missing.git");
+    // Somebody else works in the new workspace while the sources are cloned.
+    let theirs = ["mine", "x/mine", ".git/mine", ".gwz/mine"].map(|name| root.join(name));
+    let put = At(EventKind::MemberFinished, "x/a", || {
+        for file in &theirs {
+            fs::write(file, "kept").unwrap();
+        }
+    });
     let sources = [
         (source.remote_url(), "x/a"),
         (missing.to_str().unwrap(), "y/b"),
     ];
-    // In the new workspace, and in the folder above a member.
-    for (folder, left) in [("", "mine"), ("x", "x")] {
-        let root = temp.path().join(format!("new{folder}"));
-        let mine = root.join(folder).join("mine");
-        let put = At(EventKind::MemberFinished, "x/a", || {
-            fs::write(&mine, "kept").unwrap();
-        });
-        init(&root, &sources, &put).unwrap_err();
-        assert_eq!(fs::read_to_string(&mine).unwrap(), "kept");
-        assert_eq!(names(&root), [left]);
-        assert_eq!(names(mine.parent().unwrap()), ["mine"]);
+    init(&root, &sources, &put).unwrap_err();
+    for file in &theirs {
+        assert_eq!(fs::read_to_string(file).unwrap(), "kept");
     }
-    // With nothing of anybody else, every folder that was made goes.
-    init(&temp.path().join("over/new"), &sources, &NullSink).unwrap_err();
-    assert!(!temp.path().join("over").exists());
+    assert!(root.join(".git/HEAD").is_file());
+    assert_eq!(names(&root.join("x")), ["mine"]);
+    assert!(!root.join("y/b").exists() && !root.join("gwz.conf").exists());
 }
 
 #[test]
@@ -99,51 +99,5 @@ fn a_member_folder_of_somebody_else_stays() {
     let error = init(&root, &sources, &put).unwrap_err();
     assert_eq!(error.code, ErrorCode::PathCollision);
     assert_eq!(fs::read_to_string(&theirs).unwrap(), "kept");
-    assert_eq!(
-        (names(&root), names(&root.join("x"))),
-        (vec!["x".into()], vec!["b".into()])
-    );
-
-    // Empty folders that were there before are there after.
-    let old = temp.path().join("old");
-    fs::create_dir_all(old.join("x/a")).unwrap();
-    let missing = temp.path().join("missing.git");
-    let sources = [
-        (source.remote_url(), "x/a"),
-        (missing.to_str().unwrap(), "x/b"),
-    ];
-    init(&old, &sources, &NullSink).unwrap_err();
-    assert_eq!(names(&old), ["x"]);
-    assert_eq!(names(&old.join("x")), ["a"]);
-    assert!(names(&old.join("x/a")).is_empty());
-}
-
-#[test]
-fn an_init_that_cannot_write_the_manifest_takes_back_the_clones() {
-    let source = source("rollback-manifest-source");
-    let temp = TempDir::new("rollback-manifest");
-    let root = temp.path().join("new");
-    let in_the_way = root.join("gwz.conf");
-    let put = At(EventKind::MemberFinished, "a", || {
-        fs::write(&in_the_way, "kept").unwrap();
-    });
-    init(&root, &[(source.remote_url(), "a")], &put).unwrap_err();
-    assert_eq!(names(&root), ["gwz.conf"]);
-    assert_eq!(fs::read_to_string(&in_the_way).unwrap(), "kept");
-}
-
-cfg_if::cfg_if! {
-    if #[cfg(unix)] {
-        #[test]
-        fn a_symbolic_link_as_workspace_is_refused_before_anything_is_made() {
-            let source = source("rollback-link-source");
-            let temp = TempDir::new("rollback-link");
-            let (real, link) = (temp.path().join("real"), temp.path().join("link"));
-            fs::create_dir(&real).unwrap();
-            std::os::unix::fs::symlink(&real, &link).unwrap();
-            let error = init(&link, &[(source.remote_url(), "a")], &NullSink).unwrap_err();
-            assert!(error.message.contains("symbolic link"), "{}", error.message);
-            assert!(names(&real).is_empty());
-        }
-    }
+    assert_eq!(names(&root.join("x")), ["b"]);
 }

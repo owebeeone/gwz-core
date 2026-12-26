@@ -203,7 +203,6 @@ fn a_cancelled_init_keeps_the_finished_sources_or_nothing() {
         if kind == EventKind::MemberStarted {
             assert_eq!(result.unwrap_err().code, ErrorCode::Cancelled);
             assert!(!root.join("gwz.conf").exists() && !root.join("x/a").exists());
-            assert!(!root.join(".git").exists() && !root.join(".gwz").exists());
             continue;
         }
         let response = result.unwrap().response;

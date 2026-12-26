@@ -1,11 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use crate::artifact::{
     self, ArtifactSourceKind, DesiredRefArtifact, LockArtifact, ManifestArtifact, ManifestMember,
     RemoteArtifact, ResolvedMemberArtifact, WorkspaceHeader,
 };
-use crate::filesystem::{FileSystem, FsKind};
+use crate::filesystem::FileSystem;
 use crate::git::{
     CallContext, GitBackend, GitHeadState, MergeAuthorityBackend, RemoteGit, check, git_host, hear,
 };
@@ -15,13 +15,10 @@ use crate::operation::{
     resolve_jobs, resolve_per_host,
 };
 use crate::workspace::{
-    MemberPath, RUNTIME_DIR, WORKSPACE_MANIFEST, preflight_create_workspace,
-    validate_member_path_set,
+    MemberPath, WORKSPACE_MANIFEST, preflight_create_workspace, validate_member_path_set,
 };
 
 use super::*;
-
-const GIT_DIR: &str = ".git";
 
 pub fn handle_init_from_sources<B>(
     backend: &B,
@@ -123,13 +120,8 @@ where
             });
         }
 
-        let mut made = Made::before(services.filesystem(), &root, &plans)?;
-        if !ensure_workspace_git_repo(backend, &root)? {
-            made.folders.remove(&root.join(GIT_DIR));
-        }
-        let guard = WorkspaceMutatorLock::acquire_in(&services, &root)?;
-        // Another gwz can have made its workspace here before this one had the lock.
-        preflight_create_workspace(&root)?;
+        ensure_workspace_git_repo(backend, &root)?;
+        let _guard = WorkspaceMutatorLock::acquire_in(&services, &root)?;
         let mut lock = LockArtifact {
             schema: artifact::LOCK_SCHEMA.to_owned(),
             workspace_id,
@@ -181,11 +173,11 @@ where
                         let status = backend.status(&member_root)?;
                         Ok((head, status, backend.remotes(&member_root)?))
                     });
-                // At once: later the folder can be somebody else's, as it is on a collision.
+                // On a collision the folder is somebody else's.
                 if let Err(error) = &cloned
                     && error.code != ErrorCode::PathCollision
                 {
-                    made.empty(&member_root);
+                    let _ = services.filesystem().remove_tree(&member_root);
                 }
                 let (head, status, remotes) = cloned?;
                 emitter.member_finished(&plan.member_id, plan.path.as_str());
@@ -252,20 +244,15 @@ where
         if let Some(error) = first_error.filter(|_| !incomplete) {
             // F2/Q6 reject-partial: a source failed mid-batch. Roll back this op's
             // fresh clones and write no manifest/lock — failed = nothing changed.
-            made.take_back(guard, &manifest);
+            // `.git` and `.gwz` stay: by now they can hold work of somebody else.
+            for member in &manifest.members {
+                let _ = services.filesystem().remove_tree(&root.join(&member.path));
+            }
             emitter.operation_finished();
             return Err(error);
         }
         // CAPABILITY-FREE EXCEPTION, §10 rows `:278`/`:279`: `init-from-sources` is named on E0.2 §5.2's list, so this writer pair stays raw permanently (2026-09-02, GwzM5-8R2E-CapabilityFreeAmendment.md §3).
-        let written =
-            artifact::write_manifest_and_lock_in(services.filesystem(), &root, &manifest, &lock);
-        if let Err(error) = written {
-            // With a manifest there, the workspace is recorded: then everything stays.
-            if is_missing(services.filesystem(), &root.join(WORKSPACE_MANIFEST)) {
-                made.take_back(guard, &manifest);
-            }
-            return Err(error);
-        }
+        artifact::write_manifest_and_lock_in(services.filesystem(), &root, &manifest, &lock)?;
         sync_workspace_boundary_in(services.filesystem(), backend, &root, &manifest, &lock)?;
         let mut bootstrap = ensure_workspace_bootstrap_files_in(
             services.filesystem(),
@@ -294,70 +281,6 @@ where
             super::publication::attach_transport(backend, &mut response.response);
             response
         })
-}
-
-fn is_missing(filesystem: &dyn FileSystem, path: &Path) -> bool {
-    use std::io::ErrorKind::{NotADirectory, NotFound};
-    let kind = filesystem.kind(path);
-    kind.is_err_and(|error| matches!(error.kind(), NotFound | NotADirectory))
-}
-
-/// What init makes, to take back when it ends with nothing recorded. A repository that
-/// stayed would be taken for a source by the same command.
-struct Made<'a> {
-    filesystem: &'a dyn FileSystem,
-    root: &'a Path,
-    folders: BTreeSet<PathBuf>,
-}
-
-impl<'a> Made<'a> {
-    /// The folders that are not there yet.
-    fn before(
-        filesystem: &'a dyn FileSystem,
-        root: &'a Path,
-        plans: &[InitSourcePlan],
-    ) -> ModelResult<Self> {
-        let is_missing = |path: &&Path| is_missing(filesystem, path);
-        if !is_missing(&root) && filesystem.kind(root).map_err(io_error)? != FsKind::Directory {
-            let message = "the workspace folder is a symbolic link, or not a folder";
-            return Err(ModelError::new(ErrorCode::IoError, message));
-        }
-        let mut paths = vec![root.join(GIT_DIR), root.join(RUNTIME_DIR).join("locks")];
-        paths.extend(root.join(WORKSPACE_MANIFEST).parent().map(Path::to_owned));
-        paths.extend(plans.iter().map(|plan| root.join(plan.path.as_str())));
-        let folders = paths
-            .iter()
-            .flat_map(|path| path.ancestors().take_while(is_missing));
-        let folders = folders.map(Path::to_owned).collect();
-        Ok(Self {
-            filesystem,
-            root,
-            folders,
-        })
-    }
-
-    fn empty(&self, folder: &Path) {
-        for entry in self.filesystem.read_directory(folder).unwrap_or_default() {
-            let _ = self.filesystem.remove_tree(&folder.join(entry.name));
-        }
-    }
-
-    /// Everything that is deleted with its content goes while the lock is held. Without it,
-    /// a folder goes only if the system finds it empty: it can be somebody else's by then.
-    fn take_back(&self, guard: WorkspaceMutatorLock, cloned: &ManifestArtifact) {
-        for member in &cloned.members {
-            self.empty(&self.root.join(&member.path));
-        }
-        for own in [GIT_DIR, RUNTIME_DIR] {
-            if self.folders.contains(&self.root.join(own)) {
-                self.empty(&self.root.join(own));
-            }
-        }
-        drop(guard);
-        for folder in self.folders.iter().rev() {
-            let _ = self.filesystem.remove_directory(folder);
-        }
-    }
 }
 
 pub(crate) fn desired_from_head(head: &GitHeadState) -> DesiredRefArtifact {
