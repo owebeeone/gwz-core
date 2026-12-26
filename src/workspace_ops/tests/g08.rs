@@ -13,7 +13,7 @@ mod push_url;
 #[test]
 fn unknown_identity_override_refuses_before_root_publication() {
     let temp = TempDir::new("push-unknown-identity");
-    let backend = Git2Backend::without_credential_helpers();
+    let backend = Git2Backend::new();
     handle_create_workspace(create_workspace_request(temp.path()), "create").unwrap();
     let remote = temp.path().join("root.git");
     init_bare_main(&remote);
@@ -60,7 +60,7 @@ fn unknown_identity_override_refuses_before_root_publication() {
 #[test]
 fn member_rejection_leaves_selected_root_remote_unchanged() {
     let temp = TempDir::new("push-root-barrier");
-    let backend = Git2Backend::without_credential_helpers();
+    let backend = Git2Backend::new();
     handle_create_workspace(create_workspace_request(temp.path()), "op_create").unwrap();
     let root_remote = temp.path().join("root.git");
     init_bare_main(&root_remote);
@@ -150,7 +150,7 @@ fn member_rejection_leaves_selected_root_remote_unchanged() {
 fn root_only_push_requires_the_committed_locks_member_objects() {
     for active in [true, false] {
         let temp = TempDir::new("push-root-only-dependencies");
-        let backend = Git2Backend::without_credential_helpers();
+        let backend = Git2Backend::new();
         handle_create_workspace(create_workspace_request(temp.path()), "op_create").unwrap();
         let root_remote = temp.path().join("root.git");
         let member_remote = temp.path().join("app.git");
@@ -728,14 +728,14 @@ fn root_push_freezes_source_before_transfer_events() {
         fn deliver(&self, event: crate::OperationEvent) {
             if event.kind == crate::EventKind::OperationStarted {
                 std::fs::write(self.0.join("late.txt"), "late work").unwrap();
-                let backend = Git2Backend::without_credential_helpers();
+                let backend = Git2Backend::new();
                 backend.stage_paths(&self.0, &["late.txt"]).unwrap();
                 backend.commit(&self.0, "late", false).unwrap();
             }
         }
     }
     let temp = TempDir::new("push-frozen-root");
-    let backend = Git2Backend::without_credential_helpers();
+    let backend = Git2Backend::new();
     handle_create_workspace(create_workspace_request(temp.path()), "create").unwrap();
     let remote = temp.path().join("root.git");
     init_bare_main(&remote);
@@ -790,7 +790,7 @@ fn root_publication_refuses_unimplemented_source_availability_contracts() {
         ArtifactSourceKind::Git,
     ] {
         let temp = TempDir::new("push-unsupported-dependency");
-        let backend = Git2Backend::without_credential_helpers();
+        let backend = Git2Backend::new();
         handle_create_workspace(create_workspace_request(temp.path()), "create").unwrap();
         let remote = temp.path().join("root.git");
         init_bare_main(&remote);
@@ -858,7 +858,7 @@ fn root_publication_refuses_unimplemented_source_availability_contracts() {
 fn root_dependency_identity_is_checked_before_member_publication() {
     for missing_key in [true, false] {
         let temp = TempDir::new("push-dependency-identity");
-        let backend = Git2Backend::without_credential_helpers();
+        let backend = Git2Backend::new();
         handle_create_workspace(create_workspace_request(temp.path()), "create").unwrap();
         let root_remote = temp.path().join("root.git");
         init_bare_main(&root_remote);
@@ -937,7 +937,7 @@ fn root_dependency_identity_is_checked_before_member_publication() {
 fn a_remote_identity_for_an_https_read_url_refuses_before_any_transfer() {
     for root_only in [false, true] {
         let temp = TempDir::new("push-https-read-identity");
-        let backend = Git2Backend::without_credential_helpers();
+        let backend = Git2Backend::new();
         handle_create_workspace(create_workspace_request(temp.path()), "create").unwrap();
         // Nothing listens here; the refusal must come before any connection.
         backend
@@ -1007,7 +1007,7 @@ fn member_push_freezes_source_and_destination_before_transfer_events() {
     impl crate::operation::EventSink for MoveSource {
         fn deliver(&self, event: crate::OperationEvent) {
             if event.kind == crate::EventKind::OperationStarted {
-                let backend = Git2Backend::without_credential_helpers();
+                let backend = Git2Backend::new();
                 std::fs::write(self.path.join("late.txt"), "late").unwrap();
                 backend.stage_paths(&self.path, &["late.txt"]).unwrap();
                 backend.commit(&self.path, "late", false).unwrap();
@@ -1019,7 +1019,7 @@ fn member_push_freezes_source_and_destination_before_transfer_events() {
         }
     }
     let temp = TempDir::new("push-frozen-member");
-    let backend = Git2Backend::without_credential_helpers();
+    let backend = Git2Backend::new();
     handle_create_workspace(create_workspace_request(temp.path()), "create").unwrap();
     let fixture = RemoteFixture::new("push-captured-destination");
     fixture.commit_and_push("README.md", "initial", "initial", &backend);
@@ -1068,7 +1068,7 @@ fn member_push_freezes_source_and_destination_before_transfer_events() {
 #[test]
 fn root_rejection_preserves_member_publication_and_root_retry_is_cloneable() {
     let temp = TempDir::new("push-root-retry-clone");
-    let backend = Git2Backend::without_credential_helpers();
+    let backend = Git2Backend::new();
     handle_create_workspace(create_workspace_request(temp.path()), "create").unwrap();
     set_identity(temp.path());
     let root_remote = temp.path().join("root.git");
@@ -1212,7 +1212,7 @@ fn root_rejection_preserves_member_publication_and_root_retry_is_cloneable() {
 #[test]
 fn a_push_with_nothing_changed_since_the_last_push_makes_no_connections() {
     let temp = TempDir::new("push-nothing-changed");
-    let backend = Git2Backend::without_credential_helpers();
+    let backend = Git2Backend::new();
     handle_create_workspace(create_workspace_request(temp.path()), "create").unwrap();
     let root_remote = temp.path().join("root.git");
     init_bare_main(&root_remote);

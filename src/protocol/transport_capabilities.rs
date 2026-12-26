@@ -60,7 +60,7 @@ mod tests {
     }
     #[test]
     fn runtime_timeout_refuses_changes_after_backend_creation() {
-        let _backend = crate::git::Git2Backend::without_credential_helpers();
+        let _backend = crate::git::Git2Backend::new();
         let request = |milliseconds| crate::TransportRuntimeRequest {
             server_timeout_ms: milliseconds,
             schema_version: "gwz.protocol/v0".into(),

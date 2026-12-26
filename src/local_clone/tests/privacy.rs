@@ -34,7 +34,7 @@ const EXCLUDE_BEGIN: &str = "# BEGIN GWZ managed member repositories";
 
 fn clone(source: &Path, name: &str) {
     handle_clone_local_workspace(
-        &Git2Backend::without_credential_helpers(),
+        &Git2Backend::new(),
         source,
         crate::CloneLocalWorkspaceRequest {
             meta: meta("req-clone-local"),
@@ -460,7 +460,7 @@ fn no_family_binding_is_a_git_remote_and_capture_and_repo_sync_write_none() {
         root_path.as_str(),
         dest_path.as_str(),
     ];
-    let backend = Git2Backend::without_credential_helpers();
+    let backend = Git2Backend::new();
     for (workspace, label) in [(&fixture.root, "root"), (&dest, "A")] {
         handle_capture(
             &backend,

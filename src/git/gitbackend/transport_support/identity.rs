@@ -298,7 +298,7 @@ mod tests {
             .unwrap()
             .set_str("remote.origin.gwzSshIdentity", a.to_str().unwrap())
             .unwrap();
-        let base = Git2Backend::without_credential_helpers();
+        let base = Git2Backend::new();
         let scoped_a = base
             .with_transport(temp.path(), &Default::default())
             .unwrap();
@@ -353,7 +353,7 @@ mod tests {
             "fixture: only local selection is tested",
         )
         .unwrap();
-        let backend = Git2Backend::without_credential_helpers()
+        let backend = Git2Backend::new()
             .with_transport(
                 temp.path(),
                 &crate::RequestMeta {
@@ -480,26 +480,6 @@ mod tests {
         ] {
             let error = resolve_remote(&backend, None, Some("origin"), url).unwrap_err();
             assert!(error.message.contains(expected), "{url}: {}", error.message);
-        }
-    }
-}
-
-#[cfg(test)]
-mod timeout_tests {
-    #[test]
-    fn native_backends_install_bounded_default_timeouts() {
-        let _backend = crate::git::Git2Backend::without_credential_helpers();
-        // Backend construction must finish the one-time startup configuration
-        // before a worker can observe libgit2's process-wide timeout values.
-        unsafe {
-            assert_eq!(
-                git2::opts::get_server_connect_timeout_in_milliseconds().unwrap(),
-                9000
-            );
-            assert_eq!(
-                git2::opts::get_server_timeout_in_milliseconds().unwrap(),
-                9000
-            );
         }
     }
 }

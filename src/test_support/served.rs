@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use gwz_connect::{
     CallContext, Choice, Connector, Exchange, Failure, FailureKind, IdentityKind, Report, Service,
@@ -26,6 +27,10 @@ pub(crate) struct Served {
     pub(crate) finished: Arc<AtomicUsize>,
     /// The exchanges that were neither finished nor dropped.
     pub(crate) live: Arc<AtomicUsize>,
+    /// How long an open takes, and the most that there were at a time.
+    pub(crate) wait: Duration,
+    pub(crate) peak: AtomicUsize,
+    opening: AtomicUsize,
     /// The call that panics, `damage` to spoil a pack, or `no report` for a server
     /// that has none for a push.
     pub(crate) fault: &'static str,
@@ -37,15 +42,22 @@ impl Served {
     }
 
     pub(crate) fn with_fault(folder: impl Into<PathBuf>, fault: &'static str) -> Arc<Self> {
-        Arc::new(Self {
+        Arc::new(Self::with(folder, fault, Duration::ZERO))
+    }
+
+    pub(crate) fn with(folder: impl Into<PathBuf>, fault: &'static str, wait: Duration) -> Self {
+        Self {
             folder: folder.into(),
             opened: Mutex::default(),
             chosen: Mutex::default(),
             limits: Mutex::default(),
             finished: Arc::default(),
             live: Arc::default(),
+            wait,
+            peak: AtomicUsize::default(),
+            opening: AtomicUsize::default(),
             fault,
-        })
+        }
     }
 }
 
@@ -83,6 +95,10 @@ impl Connector for Served {
         self.opened.lock().unwrap().push(service);
         self.chosen.lock().unwrap().push(choice.identity.clone());
         self.limits.lock().unwrap().push(choice.per_host);
+        let opening = self.opening.fetch_add(1, Ordering::SeqCst) + 1;
+        self.peak.fetch_max(opening, Ordering::SeqCst);
+        std::thread::sleep(self.wait);
+        self.opening.fetch_sub(1, Ordering::SeqCst);
         let requests = self.shape(address) == Some(Shape::Requests);
         let (program, list) = match service {
             Service::UploadPackList => ("upload-pack", true),

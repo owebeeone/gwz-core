@@ -275,7 +275,7 @@ mod tests {
     #[test]
     fn the_managed_exclude_block_needs_a_root_repository_and_is_idempotent() {
         let temp = tempfile::tempdir().unwrap();
-        let backend = crate::git::Git2Backend::without_credential_helpers();
+        let backend = crate::git::Git2Backend::new();
         let manifest = ManifestArtifact {
             schema: crate::artifact::WORKSPACE_SCHEMA.to_owned(),
             workspace: crate::artifact::WorkspaceHeader {

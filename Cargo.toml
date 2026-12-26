@@ -61,7 +61,6 @@ gwz-family-model = { path = "crates/family-model", version = "0.0.14" }
 gwz-family-store = { path = "crates/family-store", version = "0.0.14" }
 gwz-family-store-contract = { path = "crates/family-store-contract", version = "0.0.14" }
 gwz-connect = { path = "../gwz-crates/crates/gwz-connect", version = "0.2.0" }
-gwz-credentials = { path = "../gwz-crates/crates/gwz-credentials", version = "0.2.0" }
 gwz-git-url = { path = "../gwz-crates/crates/gwz-git-url", version = "0.2.0" }
 gwz-history-check = { path = "crates/history-check", version = "0.0.14" }
 gwz-local-disposal = { path = "crates/local-disposal", version = "0.0.14" }
@@ -78,9 +77,9 @@ cap-std = "4"
 cfg-if = "1"
 # The project's fork of git2 0.21 (src/git/remote/subtransport.rs needs it), the same
 # for gwz-git and gwz-cli, so that one libgit2 is linked. `vendored-libgit2` makes that
-# the fork's own, also where the system has one that would fit. libgit2's own SSH is left
-# out: a connector (`gwz-connect`) reaches those remotes, and nothing else may.
-git2 = { package = "gwz-git2", path = "../git2-rs", version = "=0.21.0", features = ["https", "unstable-sha256", "vendored-libgit2"] }
+# the fork's own, also where the system has one that would fit. Without its features `https`
+# and `ssh` it has no network client at all: a connector (`gwz-connect`) reaches remotes.
+git2 = { package = "gwz-git2", path = "../git2-rs", version = "=0.21.0", features = ["unstable-sha256", "vendored-libgit2"] }
 # The binding under it, for the one call git2 cannot make: a conflict-checking
 # dry-run checkout (`GIT_CHECKOUT_DRY_RUN`, see
 # src/git/gitbackend/pull_update/collisions.rs).

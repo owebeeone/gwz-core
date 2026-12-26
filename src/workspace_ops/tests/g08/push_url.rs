@@ -27,7 +27,7 @@ struct SplitRemote {
 impl SplitRemote {
     fn new(name: &str) -> Self {
         let temp = TempDir::new(name);
-        let backend = Git2Backend::without_credential_helpers();
+        let backend = Git2Backend::new();
         let work = temp.path().join("work");
         let upstream = temp.path().join("upstream.git");
         let fork = temp.path().join("fork.git");

@@ -29,67 +29,55 @@ tag primitives verify that Git advanced or created the expected object.
 
 ## Git2Backend
 
-`Git2Backend::new()` uses libgit2 with configured credential helpers enabled.
-`Git2Backend::without_credential_helpers()` disables credential-helper lookup,
-which is useful for tests or hosts that want credential prompts to fail fast.
+`Git2Backend::new()` uses libgit2, and reaches only repositories in a folder.
 `Git2Backend::for_operation(cancel, terminal)` is `new()` for a host that can
 cancel: `cancel` ends a running `git commit` or `git tag` with its hooks and
 signer, and the call reports `cancelled`. libgit2 is stopped by the `CallContext`,
-but not while it waits for a server: the call then returns when libgit2 does. A host
-that would rather end its process than wait adds `.ending_process_with(end, interrupted)`:
-a cancel then calls `end` if libgit2 is at work with a remote, unless each such call is
-only waiting for a credential helper, which the cancel ends. `interrupted` tells whether a
-signal has come that the host has not yet turned into a cancel: if a call to a remote then
-fails, `end` is called too.
+but not while it reads or writes a folder: the call then returns when libgit2 does. A
+host that would rather end its process than wait adds `.ending_process_with(end)`: a
+cancel then calls `end` if libgit2 is at work with a folder.
 `terminal` is the host's one `git::SharedTerminal`: programs that may ask the
 user something run one at a time. A host that a script runs in the background
 gives `None`, for the terminal is then the script's; a hook or a signer that asks
 something fails its command.
 
 `Git2Backend::reaching_remotes_through(connector)` takes a `gwz_connect::Connector`.
-Every remote that it serves is then reached through it and in no other way, clones
-included, and its failures keep their kind. A cancel ends such a call without ending the
-process. libgit2 reaches all other remotes itself, but not over SSH: without a connector
-for it, an SSH address is refused with `invalid_request`. The `gwz` program and `gwz-py`
-give `gwz_ssh::Ssh`, with the settings of `gwz_ssh::Settings::from_environment`, one for
-each operation. The connector is told `max_connections_per_host`.
+Every remote that it serves is reached through it and in no other way, clones included,
+and its failures keep their kind. A cancel ends such a call without ending the process.
+Nothing else reaches a network: libgit2 is built without a client for one. An address
+that the connector does not serve, or any but a folder's without a connector, is refused
+with `invalid_request`, before anything is sent. The `gwz` program and `gwz-py` give
+`gwz_http::Http` and `gwz_ssh::Ssh` as one `gwz_connect::Several`, new for each operation,
+with the settings of their `Settings::from_environment`, and show the warning of
+`Http::warning` for an `http://` server. Neither serves `git://`. The
+connector is told `max_connections_per_host`, the proxy that the settings of the
+repository name, and whether they allow redirects.
 
 `Git2Backend::with_home(folder)` names the folder that `~/` in an identity stands for.
 Give it the home folder of those settings, whose `.ssh/known_hosts` counts. Without it,
 such an identity is refused.
 
-`git::set_server_timeout_ms(ms)` sets libgit2's process-wide network server
-timeout. Call it once at process startup before network operations or worker
-threads begin. A positive value prevents a silent server from hanging the call
-forever; `0` disables the timeout. Without the call the timeout is 9 seconds
-(`git::DEFAULT_SERVER_TIMEOUT_MS`). `git::server_silence()` is the same time for a
-connector.
-
-A configured credential helper is asked once per connection attempt. A refused
-answer ends the attempt.
+`git::set_server_timeout_ms(ms)` sets how long a server may be silent, for the whole
+process. Call it once at process startup, before a connector is made. `0` is no limit.
+Without the call it is 9 seconds (`git::DEFAULT_SERVER_TIMEOUT_MS`).
+`git::server_silence()` gives it, for the settings of a connector.
 
 A failed clone, fetch, push, listing or remote file read reports why under its
 own code, from `remote_unreachable` to `remote_busy` (see
 [Error Catalog](ErrorCatalog.md)); `remote_rejected` is only the server's own
-refusal. libgit2 does not always say why: a failure it leaves open stays
-`git_command_failed`, with its message.
+refusal. A failure that libgit2 reports without a reason stays `git_command_failed`, with
+its message.
 
 ## Credentials
 
 Credential behavior is intentionally bounded:
 
-- Over SSH the connector signs in. The core tells it the key file that was chosen for the
-  remote, if any, and hands it no secret; `gwz-ssh` describes the rest.
-- A user name and password come from Git's credential helpers, when they are
-  allowed and the server has asked. `git credential fill` asks them, so the
-  system and global settings, `credential.<url>.*` included, decide as for `git`
-  itself; those of a repository do not. `git` must be on `PATH`. GWZ never
-  prompts on the terminal, though a helper may open a window, and stores or
-  erases nothing. The helpers have 5 minutes, and end with the `CallContext`.
-  Without an answer, the error says whether no helper is configured, all
-  declined, or one failed.
-- On Windows, when no helper answered and the server offers Negotiate or NTLM, the
-  sign-in of the Windows session is offered once.
+- The connector signs in. The core holds no code for it and tells the connector only the
+  key file that was chosen for the remote, if any; `gwz-http` and `gwz-ssh` describe the
+  rest. `scripts/checks/check_no_credential_code.py` keeps it so.
+- `gwz-http` and `gwz-ssh` ask Git's credential helpers through `git credential fill`, so
+  `git` must be on `PATH`. The system and global settings, `credential.<url>.*` included,
+  decide as for `git` itself; those of a repository do not.
 
 No protocol field carries secret material. `OperationAttribution.credential_ref`
 is only a driver-local handle.

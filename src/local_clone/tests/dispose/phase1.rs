@@ -121,7 +121,7 @@ fn a_merged_verbatim_lane_of_a_workspace_like_this_one_disposes_in_one_command()
         "work done in the lane",
     );
     crate::workspace_ops::handle_merge_with_local_family(
-        &Git2Backend::without_credential_helpers(),
+        &Git2Backend::new(),
         &fixture.root,
         crate::MergeRequest {
             meta: crate::RequestMeta {

@@ -72,7 +72,7 @@ fn delete_request(name: &str, force: &[&str]) -> crate::LocalFamilyRequest {
 
 fn clone(root: &Path, name: &str) {
     handle_clone_local_workspace(
-        &Git2Backend::without_credential_helpers(),
+        &Git2Backend::new(),
         root,
         clone_request(name),
         "op-clone",
@@ -85,13 +85,7 @@ fn try_local(
     start: &Path,
     request: crate::LocalFamilyRequest,
 ) -> Result<crate::LocalFamilyResponse, ModelError> {
-    handle_local_family(
-        &Git2Backend::without_credential_helpers(),
-        start,
-        request,
-        "op-local",
-        &NullSink,
-    )
+    handle_local_family(&Git2Backend::new(), start, request, "op-local", &NullSink)
 }
 
 fn local(start: &Path, request: crate::LocalFamilyRequest) -> crate::LocalFamilyResponse {
@@ -377,7 +371,7 @@ fn keep_detaches_an_incomplete_target_and_retains_its_remainder() {
     let dest = fixture.sibling("A");
     let validated = validate_clone_local(&clone_request("A")).unwrap();
     create::clone_local(
-        &Git2Backend::without_credential_helpers(),
+        &Git2Backend::new(),
         &fixture.root,
         &fixture.root,
         &validated,
@@ -893,7 +887,7 @@ fn a_creating_or_disposing_row_refuses_ordinary_deletion_but_accepts_keep() {
     let dest = fixture.sibling("A");
     let validated = validate_clone_local(&clone_request("A")).unwrap();
     create::clone_local(
-        &Git2Backend::without_credential_helpers(),
+        &Git2Backend::new(),
         &fixture.root,
         &fixture.root,
         &validated,
@@ -1322,7 +1316,7 @@ fn an_unregistered_bare_repository_refuses_before_family_allocation() {
     fixture.tree.bare_repo("root/vendor/mirror.git");
     let dest = fixture.sibling("A");
     let error = handle_clone_local_workspace(
-        &Git2Backend::without_credential_helpers(),
+        &Git2Backend::new(),
         &fixture.root,
         clone_request("A"),
         "op-clone",

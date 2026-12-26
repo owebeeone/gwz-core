@@ -59,7 +59,7 @@ fn read(path: &Path) -> Vec<u8> {
 #[test]
 fn root_to_a_verbatim_create_is_independent_installed_and_ready() {
     let fixture = family_workspace("create-a");
-    let backend = Git2Backend::without_credential_helpers();
+    let backend = Git2Backend::new();
     let response = handle_clone_local_workspace(
         &backend,
         &fixture.root,
@@ -194,7 +194,7 @@ fn a_source_hazard_refuses_before_reservation_and_leaves_nothing() {
     let fixture = family_workspace("create-hazard");
     let borrowed = fixture.tree.dir("borrowed-objects");
     fixture.workspace.member("app").hazard_alternates(&borrowed);
-    let backend = Git2Backend::without_credential_helpers();
+    let backend = Git2Backend::new();
     let error = handle_clone_local_workspace(
         &backend,
         &fixture.root,
@@ -231,7 +231,7 @@ fn an_uncommitted_workspace_bootstrap_refuses_before_family_allocation() {
     let fixture = uncommitted_configuration_workspace("create-uncommitted-bootstrap");
     let destination = fixture.sibling("A");
     let error = handle_clone_local_workspace(
-        &Git2Backend::without_credential_helpers(),
+        &Git2Backend::new(),
         &fixture.root,
         clone_request("A"),
         "op-clone",
@@ -263,14 +263,9 @@ fn an_unborn_workspace_root_refuses_before_family_allocation() {
     let destination = temp.path().join("must-not-exist");
     let mut request = clone_request("A");
     request.dest = Some(destination.to_string_lossy().into_owned());
-    let error = handle_clone_local_workspace(
-        &Git2Backend::without_credential_helpers(),
-        &root,
-        request,
-        "op-clone",
-        &NullSink,
-    )
-    .unwrap_err();
+    let error =
+        handle_clone_local_workspace(&Git2Backend::new(), &root, request, "op-clone", &NullSink)
+            .unwrap_err();
 
     assert_eq!(error.code, ErrorCode::InvalidRequest, "{error}");
     assert!(
@@ -294,7 +289,7 @@ fn an_unregistered_repository_in_the_workspace_root_refuses_before_family_alloca
     init_repo_with_commit(&repository, false, "rogue");
     let destination = fixture.sibling("A");
     let error = handle_clone_local_workspace(
-        &Git2Backend::without_credential_helpers(),
+        &Git2Backend::new(),
         &fixture.root,
         clone_request("A"),
         "op-clone",
@@ -333,7 +328,7 @@ fn a_repository_inside_a_registered_member_remains_the_members_responsibility() 
     );
 
     handle_clone_local_workspace(
-        &Git2Backend::without_credential_helpers(),
+        &Git2Backend::new(),
         &fixture.root,
         clone_request("A"),
         "op-clone",
@@ -358,7 +353,7 @@ fn a_lane_destination_inside_the_workspace_refuses_before_family_allocation() {
     let mut request = clone_request("A");
     request.dest = Some(destination.to_string_lossy().into_owned());
     let error = handle_clone_local_workspace(
-        &Git2Backend::without_credential_helpers(),
+        &Git2Backend::new(),
         &fixture.root,
         request,
         "op-clone",
@@ -404,7 +399,7 @@ fn an_interrupted_create_leaves_a_creating_row_and_an_inspectable_directory() {
     let dest = fixture.sibling("A");
     let validated = validate_clone_local(&clone_request("A")).unwrap();
     let error = create::clone_local(
-        &Git2Backend::without_credential_helpers(),
+        &Git2Backend::new(),
         &fixture.root,
         &fixture.root,
         &validated,
@@ -501,7 +496,7 @@ fn the_family_fixture_is_a_registered_workspace_with_one_member() {
 #[test]
 fn a_clone_of_a_clone_registers_on_the_root_and_collisions_refuse() {
     let fixture = family_workspace("create-chain");
-    let backend = Git2Backend::without_credential_helpers();
+    let backend = Git2Backend::new();
     handle_clone_local_workspace(
         &backend,
         &fixture.root,
@@ -630,7 +625,7 @@ fn source_drift_before_publication_is_source_drift_with_the_row_retained() {
     let dest = fixture.sibling("A");
     let validated = validate_clone_local(&clone_request("A")).unwrap();
     let error = create::clone_local(
-        &Git2Backend::without_credential_helpers(),
+        &Git2Backend::new(),
         &fixture.root,
         &fixture.root,
         &validated,
@@ -721,7 +716,7 @@ fn an_object_missing_from_the_destination_store_is_destination_incomplete() {
         .join(&tree[2..]);
     let validated = validate_clone_local(&clone_request("A")).unwrap();
     let error = create::clone_local(
-        &Git2Backend::without_credential_helpers(),
+        &Git2Backend::new(),
         &fixture.root,
         &fixture.root,
         &validated,
@@ -773,7 +768,7 @@ fn an_unreadable_source_file_is_copy_failed_with_the_partial_destination_retaine
     fs::write(&locked, b"cannot be read\n").unwrap();
     fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
     let dest = fixture.sibling("A");
-    let backend = Git2Backend::without_credential_helpers();
+    let backend = Git2Backend::new();
     let error = handle_clone_local_workspace(
         &backend,
         &fixture.root,
@@ -849,7 +844,7 @@ fn a_source_with_reflog_only_history_creates_and_reports_the_verified_objects() 
 
     let validated = validate_clone_local(&clone_request("A")).unwrap();
     let report = create::clone_local(
-        &Git2Backend::without_credential_helpers(),
+        &Git2Backend::new(),
         &fixture.root,
         &fixture.root,
         &validated,
@@ -928,7 +923,7 @@ fn a_verbatim_create_records_the_roots_and_the_entries_it_copied() {
 
     let validated = validate_clone_local(&clone_request("A")).unwrap();
     create::clone_local(
-        &Git2Backend::without_credential_helpers(),
+        &Git2Backend::new(),
         &fixture.root,
         &fixture.root,
         &validated,

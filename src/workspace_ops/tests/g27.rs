@@ -83,7 +83,7 @@ fn statuses(response: &crate::FetchResponse) -> Vec<(String, crate::MemberStatus
 #[test]
 fn a_member_whose_remote_moved_reports_the_ref_it_moved_from_and_to() {
     let temp = TempDir::new("fetch-ahead");
-    let backend = Git2Backend::without_credential_helpers();
+    let backend = Git2Backend::new();
     handle_create_workspace(create_workspace_request(temp.path()), "op_create").unwrap();
 
     let fixture = RemoteFixture::new("fetch-ahead-source");
@@ -124,7 +124,7 @@ fn a_member_whose_remote_moved_reports_the_ref_it_moved_from_and_to() {
 #[test]
 fn a_member_whose_remote_did_not_move_reports_no_change() {
     let temp = TempDir::new("fetch-unchanged");
-    let backend = Git2Backend::without_credential_helpers();
+    let backend = Git2Backend::new();
     handle_create_workspace(create_workspace_request(temp.path()), "op_create").unwrap();
 
     let fixture = RemoteFixture::new("fetch-unchanged-source");
@@ -146,7 +146,7 @@ fn a_member_whose_remote_did_not_move_reports_no_change() {
 #[test]
 fn a_member_with_no_upstream_is_reported_and_does_not_fail_the_request() {
     let temp = TempDir::new("fetch-no-upstream");
-    let backend = Git2Backend::without_credential_helpers();
+    let backend = Git2Backend::new();
     handle_create_workspace(create_workspace_request(temp.path()), "op_create").unwrap();
 
     let local_path = temp.path().join("local");
@@ -200,7 +200,7 @@ fn a_member_with_no_upstream_is_reported_and_does_not_fail_the_request() {
 #[test]
 fn a_refusing_remote_fails_its_own_row_and_the_batch_is_partial() {
     let temp = TempDir::new("fetch-refused");
-    let backend = Git2Backend::without_credential_helpers();
+    let backend = Git2Backend::new();
     handle_create_workspace(create_workspace_request(temp.path()), "op_create").unwrap();
 
     let good = RemoteFixture::new("fetch-refused-good");
@@ -249,7 +249,7 @@ fn a_refusing_remote_fails_its_own_row_and_the_batch_is_partial() {
 #[test]
 fn the_root_and_every_member_are_read_once_each_in_one_pass() {
     let temp = TempDir::new("fetch-n-plus-one");
-    let backend = Git2Backend::without_credential_helpers();
+    let backend = Git2Backend::new();
     handle_create_workspace(create_workspace_request(temp.path()), "op_create").unwrap();
 
     // Give the root a real remote of its own, so it is genuinely the +1.
@@ -321,7 +321,7 @@ fn the_root_and_every_member_are_read_once_each_in_one_pass() {
 #[test]
 fn target_selection_narrows_the_batch() {
     let temp = TempDir::new("fetch-target");
-    let backend = Git2Backend::without_credential_helpers();
+    let backend = Git2Backend::new();
     handle_create_workspace(create_workspace_request(temp.path()), "op_create").unwrap();
 
     for name in ["app", "lib"] {
@@ -378,7 +378,7 @@ fn target_selection_narrows_the_batch() {
 #[test]
 fn a_dry_run_reports_the_rows_it_would_contact_and_contacts_nothing() {
     let temp = TempDir::new("fetch-dry-run");
-    let backend = Git2Backend::without_credential_helpers();
+    let backend = Git2Backend::new();
     handle_create_workspace(create_workspace_request(temp.path()), "op_create").unwrap();
 
     let fixture = RemoteFixture::new("fetch-dry-run-source");
@@ -435,7 +435,7 @@ fn a_dry_run_reports_the_rows_it_would_contact_and_contacts_nothing() {
 #[test]
 fn a_dry_run_with_a_refused_member_aggregates_like_the_live_run() {
     let temp = TempDir::new("fetch-dry-run-mixed");
-    let backend = Git2Backend::without_credential_helpers();
+    let backend = Git2Backend::new();
     handle_create_workspace(create_workspace_request(temp.path()), "op_create").unwrap();
 
     let good = RemoteFixture::new("fetch-dry-run-mixed-good");
@@ -492,7 +492,7 @@ fn a_dry_run_with_a_refused_member_aggregates_like_the_live_run() {
 #[test]
 fn a_named_remote_no_repository_has_is_refused_before_the_network_on_both_paths() {
     let temp = TempDir::new("fetch-named-remote");
-    let backend = Git2Backend::without_credential_helpers();
+    let backend = Git2Backend::new();
     handle_create_workspace(create_workspace_request(temp.path()), "op_create").unwrap();
 
     let fixture = RemoteFixture::new("fetch-named-remote-source");
@@ -558,7 +558,7 @@ fn a_named_remote_no_repository_has_is_refused_before_the_network_on_both_paths(
 #[test]
 fn a_members_unusable_ssh_key_refuses_the_fetch_before_any_tracking_ref_moves() {
     let temp = TempDir::new("fetch-identity-preflight");
-    let backend = Git2Backend::without_credential_helpers();
+    let backend = Git2Backend::new();
     handle_create_workspace(create_workspace_request(temp.path()), "op_create").unwrap();
 
     let fixture = RemoteFixture::new("fetch-identity-preflight-source");

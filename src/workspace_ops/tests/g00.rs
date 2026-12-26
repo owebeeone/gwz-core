@@ -227,7 +227,7 @@ pub(crate) fn materialize_lock_clones_missing_member_and_checks_out_recorded_com
 #[test]
 fn materialize_uses_the_named_fetch_remote_for_clone_identity() {
     let temp = TempDir::new("materialize-named-identity");
-    let backend = Git2Backend::without_credential_helpers();
+    let backend = Git2Backend::new();
     handle_create_workspace(create_workspace_request(temp.path()), "create").unwrap();
     let fixture = RemoteFixture::new("named-identity-source");
     let commit = fixture.commit_and_push("README.md", "one", "initial", &backend);

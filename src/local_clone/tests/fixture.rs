@@ -165,7 +165,7 @@ pub(super) fn uncommitted_configuration_workspace(label: &str) -> FamilyFixture 
         "op-create",
     )
     .expect("create the workspace over the fixture root repository");
-    let backend = crate::git::Git2Backend::without_credential_helpers();
+    let backend = crate::git::Git2Backend::new();
     crate::workspace_ops::handle_add_existing_repo(
         &backend,
         &root,

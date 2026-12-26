@@ -2,62 +2,24 @@
 
 use crate::git::RemoteGit;
 use crate::test_backend::{CloneRepo as _, call};
-use std::io::Write;
-use std::net::{TcpListener, TcpStream};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use crate::git::{Git2Backend, GitBackend};
 use crate::model::{ErrorCode, ModelResult};
-use crate::test_support::GitDaemon;
+use crate::test_support::Served;
 
 use super::*;
 
 const MEMBERS: [&str; 4] = ["m0", "m1", "m2", "m3"];
 
-/// A slow remote: a `git daemon` over `base`, behind a proxy that holds every
-/// connection for a while and records how many it held at once.
-fn slow_server(base: &Path) -> (GitDaemon, u16, Arc<AtomicUsize>) {
-    let daemon = GitDaemon::start(base);
-    let upstream = daemon.port();
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = listener.local_addr().unwrap().port();
-    let peak = Arc::new(AtomicUsize::new(0));
-    let active = Arc::new(AtomicUsize::new(0));
-    let observed = peak.clone();
-    std::thread::spawn(move || {
-        for client in listener.incoming().flatten() {
-            let active = active.clone();
-            let observed = observed.clone();
-            std::thread::spawn(move || {
-                observed.fetch_max(active.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
-                std::thread::sleep(Duration::from_millis(250));
-                // Counted out before the reply can let the client move on.
-                active.fetch_sub(1, Ordering::SeqCst);
-                let server = TcpStream::connect(("127.0.0.1", upstream)).unwrap();
-                let mut up = (client.try_clone().unwrap(), server.try_clone().unwrap());
-                let forward = std::thread::spawn(move || {
-                    let _ = std::io::copy(&mut up.0, &mut up.1);
-                    let _ = up.1.shutdown(std::net::Shutdown::Write);
-                });
-                let mut down = (server, client);
-                let _ = std::io::copy(&mut down.0, &mut down.1);
-                let _ = down.1.flush();
-                let _ = down.1.shutdown(std::net::Shutdown::Both);
-                let _ = forward.join();
-            });
-        }
-    });
-    (daemon, port, peak)
-}
-
 struct Fixture {
     temp: TempDir,
-    _daemon: GitDaemon,
-    peak: Arc<AtomicUsize>,
+    /// Slow, so that calls which can overlap do.
+    served: Arc<Served>,
     backend: Git2Backend,
 }
 
@@ -68,9 +30,9 @@ impl Fixture {
         let root = temp.path().join("ws");
         std::fs::create_dir_all(&base).unwrap();
         std::fs::create_dir_all(&root).unwrap();
-        let backend = Git2Backend::without_credential_helpers();
+        let served = Arc::new(Served::with(&base, "", Duration::from_millis(250)));
+        let backend = Git2Backend::new().reaching_remotes_through(served.clone());
         handle_create_workspace(create_workspace_request(&root), "op_create").unwrap();
-        let (daemon, port, peak) = slow_server(&base);
         for name in MEMBERS {
             let remote = base.join(format!("{name}.git"));
             init_bare_main(&remote);
@@ -104,13 +66,12 @@ impl Fixture {
             set_identity(&member);
             git2::Repository::open(&member)
                 .unwrap()
-                .remote_set_url("origin", &format!("git://127.0.0.1:{port}/{name}.git"))
+                .remote_set_url("origin", &format!("http://nowhere.invalid/{name}.git"))
                 .unwrap();
         }
         Self {
             temp,
-            _daemon: daemon,
-            peak,
+            served,
             backend,
         }
     }
@@ -147,7 +108,7 @@ impl Fixture {
     }
 
     fn overlapped(&self) -> usize {
-        self.peak.swap(0, Ordering::SeqCst)
+        self.served.peak.swap(0, Ordering::SeqCst)
     }
 }
 

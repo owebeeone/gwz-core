@@ -9,7 +9,7 @@ use super::*;
 #[test]
 fn root_branch_create_switch_list_and_delete_preserve_member_scope() {
     let temp = TempDir::new("root-branch-recovery");
-    let backend = crate::git::Git2Backend::without_credential_helpers();
+    let backend = crate::git::Git2Backend::new();
     let _fixture = init_one_member_workspace(temp.path(), &backend, "root-branch-source");
     set_identity(temp.path());
     backend.stage_paths(temp.path(), &["gwz.conf"]).unwrap();
@@ -457,7 +457,7 @@ fn branch_merge_protocol_is_deprecated_before_workspace_resolution() {
 #[test]
 fn mixed_root_branch_switch_refuses_changed_member_identity_before_effects() {
     let temp = TempDir::new("root-branch-identity");
-    let backend = crate::git::Git2Backend::without_credential_helpers();
+    let backend = crate::git::Git2Backend::new();
     let _fixture = init_one_member_workspace(temp.path(), &backend, "root-branch-identity-source");
     set_identity(temp.path());
     backend.stage_paths(temp.path(), &["gwz.conf"]).unwrap();

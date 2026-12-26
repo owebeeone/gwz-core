@@ -7,7 +7,7 @@ use super::*;
 #[test]
 fn remote_tag_operations_refuse_unused_identity_overrides() {
     let temp = TempDir::new("tag-unused-identity");
-    let backend = Git2Backend::without_credential_helpers();
+    let backend = Git2Backend::new();
     handle_create_workspace(create_workspace_request(temp.path()), "create").unwrap();
     let remote = temp.path().join("root.git");
     init_bare_main(&remote);
@@ -51,7 +51,7 @@ fn remote_tag_operations_refuse_unused_identity_overrides() {
 #[test]
 fn tag_publication_plan_pins_objects_before_any_transfer() {
     let temp = TempDir::new("tag-frozen-source");
-    let backend = Git2Backend::without_credential_helpers();
+    let backend = Git2Backend::new();
     backend.create_repo(temp.path()).unwrap();
     set_identity(temp.path());
     commit_file(temp.path(), "first.txt", "first", "first", &[]).unwrap();
@@ -97,7 +97,7 @@ fn tag_publication_plan_pins_objects_before_any_transfer() {
 #[test]
 fn root_tag_create_list_push_and_delete_use_root_selection() {
     let temp = TempDir::new("root-tag-recovery");
-    let backend = Git2Backend::without_credential_helpers();
+    let backend = Git2Backend::new();
     handle_create_workspace(create_workspace_request(temp.path()), "op_create").unwrap();
     let remote = temp.path().join("root.git");
     init_bare_main(&remote);

@@ -318,7 +318,6 @@ dependencies = [
  "gwz-connect",
  "gwz-connect-testkit",
  "gwz-copy-contract",
- "gwz-credentials",
  "gwz-family-model",
  "gwz-family-store",
  "gwz-family-store-contract",
@@ -350,16 +349,6 @@ dependencies = [
  "url",
  "windows-sys 0.61.2",
  "yaml-rust2",
-]
-
-[[package]]
-name = "gwz-credentials"
-version = "0.2.0"
-dependencies = [
- "cfg-if",
- "gwz-connect",
- "gwz-process",
- "url",
 ]
 
 [[package]]
@@ -396,9 +385,6 @@ dependencies = [
  "gwz-libgit2-sys",
  "libc",
  "log",
- "openssl-probe",
- "openssl-sys",
- "url",
 ]
 
 [[package]]
@@ -415,7 +401,6 @@ dependencies = [
  "cc",
  "libc",
  "libz-sys",
- "openssl-sys",
  "pkg-config",
 ]
 
@@ -787,24 +772,6 @@ name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
-
-[[package]]
-name = "openssl-probe"
-version = "0.1.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d05e27ee213611ffe7d6348b942e8f942b37114c00cc03cec254295a4a17852e"
-
-[[package]]
-name = "openssl-sys"
-version = "0.9.119"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "22848cd05d6e4ca75458b03a9723dfec6c9d8827032e53a0d1dc32f2a6e06608"
-dependencies = [
- "cc",
- "libc",
- "pkg-config",
- "vcpkg",
-]
 
 [[package]]
 name = "percent-encoding"

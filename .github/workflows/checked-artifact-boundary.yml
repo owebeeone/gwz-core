@@ -40,6 +40,8 @@ jobs:
           python -m unittest scripts/checks/test_release_boundary.py -v
           python scripts/checks/check_process_starts.py
           python -m unittest scripts/checks/test_check_process_starts.py -v
+          python scripts/checks/check_no_credential_code.py
+          python -m unittest scripts/checks/test_check_no_credential_code.py -v
           # The release script's internal-version bump (plan S1.5) and the
           # crates.io publisher the release workflow runs (S2.1). This job
           # names its unittest modules one by one, so a module nobody adds

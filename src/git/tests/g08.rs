@@ -6,7 +6,7 @@ use crate::test_backend::call;
 #[test]
 fn prepared_push_preserves_wildcards_annotated_tags_shorthand_and_deletion() {
     let temp = TempDir::new("prepared-refspecs");
-    let backend = Git2Backend::without_credential_helpers();
+    let backend = Git2Backend::new();
     let path = temp.path().join("source");
     backend.create_repo(&path).unwrap();
     run_git(&path, &["config", "user.name", "GWZ"]);
@@ -105,62 +105,9 @@ fn commit_all_stages_tracked_modifications_like_git_commit_dash_a() {
     );
 }
 
-// Fail fast instead of hanging on a silent server.
-
-cfg_if::cfg_if! {
-    // On Windows nothing limits the wait for an HTTP server that accepts.
-    if #[cfg(not(windows))] {
-        #[test]
-        fn a_clone_times_out_instead_of_hanging() {
-            use crate::test_backend::CloneRepo as _;
-            use std::io::Read;
-
-            // The stall limit is process-wide, so a short one needs its own process.
-            if !child::in_child("git::tests::g08::a_clone_times_out_instead_of_hanging", &[]) {
-                return;
-            }
-            crate::git::configure_server_timeout_ms(500).unwrap();
-            let temp = TempDir::new("clone-timeout");
-            use std::net::TcpListener;
-            use std::time::{Duration, Instant};
-
-            // A server that accepts the TCP connection and never says anything.
-            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-            let port = listener.local_addr().unwrap().port();
-            std::thread::spawn(move || {
-                for mut stream in listener.incoming().flatten() {
-                    let mut buf = [0u8; 64];
-                    let _ = stream.read(&mut buf); // read the request, never reply
-                    std::thread::sleep(Duration::from_secs(30));
-                }
-            });
-
-            let url = format!("http://127.0.0.1:{port}/x.git");
-            let start = Instant::now();
-            let result = Git2Backend::new().clone_repo(&call(), &url, &temp.path().join("clone"));
-            let elapsed = start.elapsed();
-            assert!(
-                result.is_err(),
-                "clone of a silent endpoint must fail, not hang"
-            );
-            // The timeout is what ended it: not an immediate refusal, which would also
-            // be an error and prove nothing about a stall.
-            assert!(
-                elapsed >= Duration::from_millis(250),
-                "failed in {elapsed:?}, before the 500 ms timeout could have fired"
-            );
-            assert!(
-                elapsed < Duration::from_secs(10),
-                "must terminate quickly via the timeout (took {elapsed:?})"
-            );
-        }
-    }
-}
-
 #[cfg(unix)]
 #[test]
 fn named_push_reports_server_hook_rejection() {
-    use crate::test_support::GitDaemon;
     use std::os::unix::fs::PermissionsExt;
 
     let temp = TempDir::new("named-push-rejected");
@@ -169,18 +116,13 @@ fn named_push_reports_server_hook_rejection() {
     let hook = remote_path.join("hooks/pre-receive");
     std::fs::write(&hook, "#!/bin/sh\necho policy-refusal >&2\nexit 1\n").unwrap();
     std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let daemon = GitDaemon::start(temp.path());
-    let port = daemon.port();
-    let backend = Git2Backend::new();
+    let connector = crate::test_support::Served::new(temp.path());
+    let backend = Git2Backend::new().reaching_remotes_through(connector);
     let source = temp.path().join("source");
     backend.create_repo(&source).unwrap();
     commit_file(&source, "file", "content", "work", &[]).unwrap();
     backend
-        .add_remote(
-            &source,
-            "origin",
-            &format!("git://127.0.0.1:{port}/remote.git"),
-        )
+        .add_remote(&source, "origin", "http://nowhere.invalid/remote.git")
         .unwrap();
     let error = backend
         .push(&call(), &source, "origin", "HEAD:refs/heads/main")

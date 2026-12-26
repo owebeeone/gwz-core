@@ -32,7 +32,7 @@ struct ClonedMember {
 impl ClonedMember {
     fn new(name: &str) -> Self {
         let temp = TempDir::new(name);
-        let backend = Git2Backend::without_credential_helpers();
+        let backend = Git2Backend::new();
         handle_create_workspace(create_workspace_request(temp.path()), "create").unwrap();
         let root_remote = temp.path().join("root.git");
         init_bare_main(&root_remote);
@@ -211,7 +211,7 @@ fn git(repo: &Path, args: &[&str]) {
 /// this: on Windows, an MSYS `git` reads a remote path such as `E:/x` as `x` on
 /// a host named `E`.
 fn push_origin(repo: &Path, refspec: &str) {
-    Git2Backend::without_credential_helpers()
+    Git2Backend::new()
         .push(&call(), repo, "origin", refspec)
         .unwrap();
 }

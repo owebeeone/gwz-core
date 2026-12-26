@@ -38,7 +38,7 @@ fn merge_default_and_all_include_root_but_explicit_member_stays_partial() {
 #[test]
 fn default_family_merge_preserves_root_and_member_history_for_disposal() {
     let fixture = super::super::fixture::clean_family_workspace("merge-dispose-recovery");
-    let backend = Git2Backend::without_credential_helpers();
+    let backend = Git2Backend::new();
     let root_repo = git2::Repository::open(&fixture.root).unwrap();
     let mut config = root_repo.config().unwrap();
     config.set_str("user.name", "GWZ Fixture").unwrap();

@@ -125,7 +125,7 @@ fn a_merged_verbatim_lane_that_was_built_in_disposes_in_one_command() {
     );
     build_in(&a);
     crate::workspace_ops::handle_merge_with_local_family(
-        &Git2Backend::without_credential_helpers(),
+        &Git2Backend::new(),
         &fixture.root,
         crate::MergeRequest {
             meta: crate::RequestMeta {

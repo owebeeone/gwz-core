@@ -13,7 +13,7 @@ use super::*;
 #[test]
 fn a_push_to_a_remote_no_target_has_answers_missing_remote_for_every_target() {
     let temp = TempDir::new("push-missing-remote");
-    let backend = Git2Backend::without_credential_helpers();
+    let backend = Git2Backend::new();
     handle_create_workspace(create_workspace_request(temp.path()), "op_create").unwrap();
     let root_remote = temp.path().join("root.git");
     init_bare_main(&root_remote);

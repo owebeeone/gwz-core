@@ -9,7 +9,7 @@ use super::*;
 #[test]
 fn identity_primitives_answer_missing_remote_for_a_remote_the_repository_lacks() {
     let temp = TempDir::new("identity-missing-remote");
-    let backend = Git2Backend::without_credential_helpers();
+    let backend = Git2Backend::new();
     let path = temp.path().join("repo");
     backend.create_repo(&path).unwrap();
     backend

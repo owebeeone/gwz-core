@@ -13,185 +13,15 @@ fn check(expected: Option<FailureKind>, rows: &[(GitCode, Class, &str)]) {
 }
 
 #[test]
-fn a_host_that_cannot_be_reached_is_unreachable() {
-    check(
-        Some(FailureKind::Unreachable),
-        &[
-            (
-                ERROR,
-                Class::Net,
-                "failed to resolve address for nope.invalid: nodename nor servname provided, or not known",
-            ),
-            (
-                ERROR,
-                Class::Os,
-                "failed to connect to h: Connection refused",
-            ),
-            (ERROR, Class::Os, "failed to connect to h: No route to host"),
-            (
-                ERROR,
-                Class::Os,
-                "failed to send request: The server name or address could not be resolved\r\n",
-            ),
-            (
-                ERROR,
-                Class::Os,
-                "failed to send request: A connection with the server could not be established\r\n",
-            ),
-        ],
-    );
-}
-
-#[test]
-fn a_time_limit_is_a_timeout_whatever_the_code_says() {
-    check(
-        Some(FailureKind::TimedOut),
-        &[
-            (
-                GitCode::Timeout,
-                Class::Net,
-                "could not read from socket: timed out",
-            ),
-            (GitCode::Timeout, Class::Net, "any text"),
-            (ERROR, Class::Net, "could not read from socket: timed out"),
-            (ERROR, Class::Net, "could not write to socket: timed out"),
-            (
-                ERROR,
-                Class::Net,
-                "failed to connect to h: Operation timed out",
-            ),
-            (
-                ERROR,
-                Class::Os,
-                "failed to connect to h: Connection timed out",
-            ),
-            (
-                ERROR,
-                Class::Os,
-                "failed to send request: The operation timed out\r\n",
-            ),
-            (
-                ERROR,
-                Class::Os,
-                "failed to receive response: The operation timed out\r\n",
-            ),
-        ],
-    );
-}
-
-#[test]
-fn a_connection_that_ends_early_is_lost() {
+fn an_answer_that_ends_early_is_a_lost_connection() {
+    let rows = [
+        "could not read refs from remote repository",
+        "could not read from remote repository",
+        "could not read report from remote repository",
+    ];
     check(
         Some(FailureKind::ConnectionLost),
-        &[
-            (
-                ERROR,
-                Class::Net,
-                "error receiving data from socket: Connection reset by peer",
-            ),
-            (
-                GitCode::Eof,
-                Class::Net,
-                "could not read refs from remote repository",
-            ),
-            (
-                GitCode::Eof,
-                Class::Net,
-                "could not read from remote repository",
-            ),
-            (
-                GitCode::Eof,
-                Class::Net,
-                "could not read report from remote repository",
-            ),
-            (GitCode::Eof, Class::Ssl, "SSL error: received early EOF"),
-            (
-                ERROR,
-                Class::Ssl,
-                "SSL error: error:0A000126:SSL routines::unexpected eof while reading",
-            ),
-            (
-                ERROR,
-                Class::Ssl,
-                "unexpected return value from ssl handshake -9805",
-            ),
-            (
-                ERROR,
-                Class::Ssl,
-                "unexpected return value from ssl handshake -9806",
-            ),
-            (
-                ERROR,
-                Class::Ssl,
-                "unexpected return value from ssl handshake -9816",
-            ),
-            (ERROR, Class::Http, "unexpected EOF"),
-            (
-                ERROR,
-                Class::Http,
-                "http parser did not consume entire buffer: Invalid EOF state",
-            ),
-            (
-                ERROR,
-                Class::Os,
-                "failed to read data: The connection with the server was terminated abnormally\r\n",
-            ),
-            (
-                ERROR,
-                Class::Os,
-                "failed to send request: The connection with the server was terminated abnormally\r\n",
-            ),
-        ],
-    );
-}
-
-#[test]
-fn a_refused_or_missing_credential_is_a_refused_sign_in() {
-    check(
-        Some(FailureKind::SignInRefused),
-        &[
-            (
-                GitCode::Auth,
-                Class::Callback,
-                "SSH key authentication failed",
-            ),
-            (
-                GitCode::Auth,
-                Class::Http,
-                "unexpected authentication failure",
-            ),
-            (
-                GitCode::Auth,
-                Class::Http,
-                "server authentication required but no callback set",
-            ),
-            (
-                ERROR,
-                Class::Http,
-                "server requires authentication that we do not support",
-            ),
-            (ERROR, Class::Http, "unexpected http status code: 401"),
-            (ERROR, Class::Http, "request failed with status code: 401"),
-        ],
-    );
-}
-
-#[test]
-fn an_untrusted_host_key_or_certificate_is_the_servers_identity() {
-    check(
-        Some(FailureKind::ServerIdentity),
-        &[
-            (
-                GitCode::Certificate,
-                Class::Ssl,
-                "untrusted connection error",
-            ),
-            (
-                GitCode::Certificate,
-                Class::Http,
-                "SSL certificate has expired",
-            ),
-        ],
+        &rows.map(|text| (GitCode::Eof, Class::Net, text)),
     );
 }
 
@@ -201,10 +31,6 @@ fn a_no_from_the_server_is_a_refusal() {
         Some(FailureKind::ServerRefused),
         &[
             (GitCode::NotFastForward, Class::Reference, "cannot push"),
-            (ERROR, Class::Http, "unexpected http status code: 403"),
-            (ERROR, Class::Http, "unexpected http status code: 404"),
-            (ERROR, Class::Http, "request failed with status code: 403"),
-            (ERROR, Class::Http, "request failed with status code: 404"),
             (
                 ERROR,
                 Class::Net,
@@ -222,71 +48,28 @@ fn a_no_from_the_server_is_a_refusal() {
 
 #[test]
 fn an_answer_that_is_not_the_protocol_is_a_protocol_failure() {
+    let rows = [
+        "error parsing ACK pkt-line",
+        "error parsing ERR pkt-line",
+        "error parsing REF pkt-line",
+        "error parsing OK pkt-line",
+        "invalid packet line",
+        "invalid hex digit in length: 'zzzz'",
+        "unexpected pack file",
+        "bad packet length",
+        "Invalid empty packet",
+        "invalid response",
+        "remote sent invalid symref",
+        "server doesn't support shallow",
+        "unexpected packet type",
+        "unexpected pkt type",
+        "oversized progress message",
+        "report-status: protocol error",
+        "incomplete pack data pkt-line",
+    ];
     check(
         Some(FailureKind::Protocol),
-        &[
-            (ERROR, Class::Net, "cannot redirect from 'https' to 'http'"),
-            (ERROR, Class::Net, "error parsing ACK pkt-line"),
-            (ERROR, Class::Net, "error parsing ERR pkt-line"),
-            (ERROR, Class::Net, "error parsing REF pkt-line"),
-            (ERROR, Class::Net, "error parsing OK pkt-line"),
-            (ERROR, Class::Net, "invalid packet line"),
-            (ERROR, Class::Net, "invalid hex digit in length: 'zzzz'"),
-            (ERROR, Class::Net, "unexpected pack file"),
-            (ERROR, Class::Net, "bad packet length"),
-            (ERROR, Class::Net, "Invalid empty packet"),
-            (ERROR, Class::Net, "invalid response"),
-            (ERROR, Class::Net, "remote sent invalid symref"),
-            (ERROR, Class::Net, "server doesn't support shallow"),
-            (ERROR, Class::Net, "unexpected packet type"),
-            (ERROR, Class::Net, "unexpected pkt type"),
-            (ERROR, Class::Net, "oversized progress message"),
-            (ERROR, Class::Net, "report-status: protocol error"),
-            (ERROR, Class::Net, "incomplete pack data pkt-line"),
-            (ERROR, Class::Http, "redirect without location"),
-            (ERROR, Class::Http, "unexpected redirect"),
-            (ERROR, Class::Http, "no content-type header in response"),
-            (ERROR, Class::Http, "invalid content-type: 'text/html'"),
-            (ERROR, Class::Http, "received unexpected content-type"),
-            (
-                ERROR,
-                Class::Http,
-                "too many redirects or authentication replays",
-            ),
-            (ERROR, Class::Http, "http parser error: Expected HTTP/"),
-            (
-                ERROR,
-                Class::Http,
-                "http parser did not consume entire buffer: x",
-            ),
-            (
-                ERROR,
-                Class::Ssl,
-                "unexpected return value from ssl handshake -9847",
-            ),
-            (
-                ERROR,
-                Class::Ssl,
-                "SSL error: error:0A00010B:SSL routines::wrong version number",
-            ),
-            (
-                ERROR,
-                Class::Os,
-                "failed to receive response: The server returned an invalid or unrecognized response\r\n",
-            ),
-        ],
-    );
-}
-
-#[test]
-fn a_server_that_asks_to_be_left_alone_for_now_is_busy() {
-    check(
-        Some(FailureKind::Busy),
-        &[
-            (ERROR, Class::Http, "unexpected http status code: 429"),
-            (ERROR, Class::Http, "unexpected http status code: 503"),
-            (ERROR, Class::Http, "request failed with status code: 503"),
-        ],
+        &rows.map(|text| (ERROR, Class::Net, text)),
     );
 }
 
@@ -294,31 +77,7 @@ fn a_server_that_asks_to_be_left_alone_for_now_is_busy() {
 #[test]
 fn anything_else_stays_unknown() {
     let rows = [
-        (ERROR, Class::Http, "unexpected http status code: 400"),
-        (ERROR, Class::Http, "unexpected http status code: 500"),
-        (ERROR, Class::Http, "proxy returned unexpected status: 502"),
-        (
-            GitCode::Auth,
-            Class::Http,
-            "proxy authentication required but no callback set",
-        ),
-        (
-            GitCode::Auth,
-            Class::Http,
-            "proxy requires authentication that we do not support",
-        ),
-        (ERROR, Class::Ssl, "SecureTransport error: bad MAC"),
-        (ERROR, Class::Ssl, "SSL error: unknown error"),
-        (
-            ERROR,
-            Class::Os,
-            "SSL error: syscall failure: Resource temporarily unavailable",
-        ),
-        (
-            ERROR,
-            Class::Os,
-            "failed to send request: Die Zeit ist abgelaufen",
-        ),
+        (ERROR, Class::Net, "the connection to the remote failed"),
         (
             ERROR,
             Class::Os,
@@ -375,9 +134,9 @@ fn every_kind_has_its_own_code_and_keeps_the_text() {
         assert_eq!(code(kind), expected);
         assert_eq!(crate::GwzErrorCode::from(expected).wire(), wire);
     }
-    let error = remote_error(git2::Error::new(ERROR, Class::Http, "unexpected EOF"));
-    assert_eq!(error.code, ErrorCode::ConnectionLost);
-    assert_eq!(error.message, "unexpected EOF");
+    let error = remote_error(git2::Error::new(ERROR, Class::Net, "unexpected pack file"));
+    assert_eq!(error.code, ErrorCode::RemoteProtocolError);
+    assert_eq!(error.message, "unexpected pack file");
 }
 
 /// Only for a server that nobody has accepted, not for one whose key has changed.

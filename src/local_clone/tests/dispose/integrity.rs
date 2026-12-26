@@ -80,7 +80,7 @@ fn legacy_source_without_a_marker_refuses_before_allocation() {
     let fixture = clean_family_workspace("clone-no-integrity-marker");
     fs::remove_file(fixture.root.join(CONF_INTEGRITY_MARKER_PATH)).unwrap();
     let result = handle_clone_local_workspace(
-        &Git2Backend::without_credential_helpers(),
+        &Git2Backend::new(),
         &fixture.root,
         clone_request("A"),
         "op-clone",
@@ -180,7 +180,7 @@ fn clone_does_not_overwrite_status_suppressed_marker_work() {
     );
     fs::write(&marker, &bytes).unwrap();
     let result = handle_clone_local_workspace(
-        &Git2Backend::without_credential_helpers(),
+        &Git2Backend::new(),
         &fixture.root,
         clone_request("A"),
         "op-clone",
@@ -247,7 +247,7 @@ fn clone_preserves_source_marker_work_and_manifest_bytes() {
     fs::write(&marker, &marker_work).unwrap();
     // Refusing before allocation is also permitted; silently overwriting is not.
     let result = handle_clone_local_workspace(
-        &Git2Backend::without_credential_helpers(),
+        &Git2Backend::new(),
         &fixture.root,
         clone_request("A"),
         "op-clone",

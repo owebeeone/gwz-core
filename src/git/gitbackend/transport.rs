@@ -1,10 +1,11 @@
 use super::repository_support::{open_repo, pin_creation_time_filter_neutralization};
 use super::transport_support::{
-    fetch_options_with_progress, identity, reaching, remote_fetch_options, remote_push_options,
+    fetch_options_with_progress, identity, reaching, remote_callbacks, remote_fetch_options,
+    remote_push_options, served_by_local_transport,
 };
 use super::*;
 use gwz_connect::CallContext;
-use gwz_git_url::{Kind, Platform, Problem, parse};
+use gwz_git_url::{Kind, Platform, parse};
 
 pub(in crate::git) fn clone_repo_named(
     backend: &Git2Backend,
@@ -29,7 +30,7 @@ pub(in crate::git) fn clone_repo_named(
         crate::TransportOperation::Clone,
         identity.as_ref(),
     );
-    let repo = reaching(backend, call, None, url, |server| {
+    let repo = reaching(backend, None, url, |server| {
         let mut checkout = git2::build::CheckoutBuilder::new();
         checkout.disable_filters(true);
         let mut builder = git2::build::RepoBuilder::new();
@@ -75,11 +76,9 @@ pub(in crate::git) fn fetch(
         crate::TransportOperation::Fetch,
         identity.as_ref(),
     );
-    reaching(backend, call, Some(&repo), &url, |server| {
+    reaching(backend, Some(&repo), &url, |server| {
         let mut options = remote_fetch_options(call, backend, identity.clone(), &attempt, server);
-        let mut unsigned = server.unsigned(&repo, &remote_handle, &url)?;
-        let remote = unsigned.as_mut().map_or(&mut remote_handle, |(_, it)| it);
-        remote.fetch(&[] as &[&str], Some(&mut options), Some("gwz fetch"))
+        remote_handle.fetch(&[] as &[&str], Some(&mut options), Some("gwz fetch"))
     })
     .map_err(|error| attempt.failed(error))?;
     attempt.succeeded();
@@ -111,11 +110,9 @@ pub(in crate::git) fn tag_fetch(
         crate::TransportOperation::Fetch,
         identity.as_ref(),
     );
-    reaching(backend, call, Some(&repo), &url, |server| {
+    reaching(backend, Some(&repo), &url, |server| {
         let mut options = remote_fetch_options(call, backend, identity.clone(), &attempt, server);
-        let mut unsigned = server.unsigned(&repo, &remote_handle, &url)?;
-        let remote = unsigned.as_mut().map_or(&mut remote_handle, |(_, it)| it);
-        remote.fetch(&[refspec], Some(&mut options), Some("gwz tag fetch"))
+        remote_handle.fetch(&[refspec], Some(&mut options), Some("gwz tag fetch"))
     })
     .map_err(|error| attempt.failed(error))?;
     attempt.succeeded();
@@ -169,36 +166,26 @@ pub(in crate::git) fn ls_remote_url(
     advertised_refs(backend, call, &repo, &mut remote, identity, attempt)
 }
 
-fn advertised_refs<'repo>(
+fn advertised_refs(
     backend: &Git2Backend,
     call: &CallContext,
-    repo: &'repo git2::Repository,
-    remote_handle: &mut git2::Remote<'repo>,
+    repo: &git2::Repository,
+    remote_handle: &mut git2::Remote<'_>,
     identity: Option<identity::SelectedIdentity>,
     attempt: super::transport_observations::TransportAttempt,
 ) -> ModelResult<Vec<GitRemoteRef>> {
     let url = remote_handle.url().map_err(git_error)?.to_owned();
-    let refs = reaching(backend, call, Some(repo), &url, |server| {
-        let mut options = remote_fetch_options(call, backend, identity.clone(), &attempt, server);
-        // `connect_auth` cannot be told which redirects to follow. This lists the
-        // refs as it does, and fetches nothing: a refspec that only leaves out
-        // matches no ref.
-        options.download_tags(git2::AutotagOption::None);
-        let mut unsigned = server.unsigned(repo, remote_handle, &url)?;
-        let remote = unsigned.as_mut().map_or(&mut *remote_handle, |(_, it)| it);
-        let refs = remote
-            .download(&["^refs/none"], Some(&mut options))
-            .and_then(|()| {
-                let heads = remote.list()?.iter();
-                Ok(heads
-                    .map(|head| GitRemoteRef {
-                        name: head.name().to_owned(),
-                        target: head.oid().to_string(),
-                    })
-                    .collect())
-            });
-        let _ = remote.disconnect();
-        refs
+    let refs = reaching(backend, Some(repo), &url, |server| {
+        let callbacks = remote_callbacks(call, backend, identity.clone(), &attempt, server);
+        let direction = git2::Direction::Fetch;
+        let connection = remote_handle.connect_auth(direction, Some(callbacks), None)?;
+        let heads = connection.list()?.iter();
+        Ok(heads
+            .map(|head| GitRemoteRef {
+                name: head.name().to_owned(),
+                target: head.oid().to_string(),
+            })
+            .collect())
     })
     .map_err(|error| attempt.failed(error))?;
     attempt.succeeded();
@@ -453,12 +440,10 @@ fn perform_push<'repo>(
     let url = pushed_through.pushurl().map_err(git_error)?;
     let url = url.unwrap_or(pushed_through.url().map_err(git_error)?);
     let url = url.to_owned();
-    reaching(backend, call, Some(repo), &url, |server| {
+    reaching(backend, Some(repo), &url, |server| {
         let identity = identity.clone();
         let mut options = remote_push_options(call, backend, identity, &attempt, server, &report);
         let remote = local_push_remote.as_mut().unwrap_or(&mut *remote_handle);
-        let mut unsigned = server.unsigned(repo, remote, &url)?;
-        let remote = unsigned.as_mut().map_or(remote, |(_, it)| it);
         remote.push(&plan.refspecs, Some(&mut options))
     })
     .map_err(|error| attempt.failed(error))?;
@@ -533,20 +518,6 @@ fn local_push_remote<'repo>(
         ));
     }
     Ok(anonymous)
-}
-
-/// Whether libgit2 1.9.7 serves `url` with its local transport (`transport.c`,
-/// `transport_find_fn`): a `file://` URL, or one without a smart transport's
-/// prefix that names an existing directory. GWZ's libgit2 has no SSH, so a `:` in it
-/// makes no difference, and gwz registers no transport.
-fn served_by_local_transport(url: &str) -> bool {
-    match parse(url, Platform::native()).kind() {
-        Kind::File => true,
-        Kind::Ssh | Kind::Git | Kind::Https | Kind::Http => false,
-        // gwz-git-url refuses a path that is not UTF-8; libgit2 still serves it.
-        Kind::Invalid(Problem::BadEncoding) => url.starts_with("file://"),
-        _ => Path::new(url).is_dir(),
-    }
 }
 
 /// Writes `named`'s remote-tracking refs after a push through another remote,
@@ -663,7 +634,7 @@ pub(in crate::git) fn read_remote_file(
         crate::TransportOperation::Clone,
         identity.as_ref(),
     );
-    let repo = reaching(backend, call, None, url, |server| {
+    let repo = reaching(backend, None, url, |server| {
         let options = remote_fetch_options(call, backend, identity.clone(), &attempt, server);
         let mut builder = git2::build::RepoBuilder::new();
         builder.bare(true);

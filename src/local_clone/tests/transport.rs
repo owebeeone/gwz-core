@@ -21,7 +21,7 @@ fn fetch_anonymous_imports_an_explicit_refspec_without_persisting_a_remote() {
     let receiver = temp.path().join("receiver");
     let source_commit = init_repo_with_commit(&source, false, "source");
     let _receiver_commit = init_repo_with_commit(&receiver, false, "receiver");
-    let backend = Git2Backend::without_credential_helpers();
+    let backend = Git2Backend::new();
     let fetch_head = receiver.join(".git").join("FETCH_HEAD");
     assert!(!fetch_head.exists(), "a fresh receiver has no FETCH_HEAD");
     std::fs::write(&fetch_head, STALE_FETCH_HEAD).unwrap();
@@ -104,7 +104,7 @@ fn fetch_anonymous_imports_head_from_an_unrelated_local_repository() {
     let receiver = temp.path().join("receiver");
     let source_commit = init_repo_with_commit(&source, false, "source");
     init_repo_with_commit(&receiver, false, "receiver");
-    let backend = Git2Backend::without_credential_helpers();
+    let backend = Git2Backend::new();
 
     backend
         .fetch_anonymous(
@@ -150,7 +150,7 @@ fn fetch_anonymous_imports_a_workspace_root_commit_with_unavailable_gitlinks() {
         )
         .unwrap()
         .to_string();
-    let backend = Git2Backend::without_credential_helpers();
+    let backend = Git2Backend::new();
 
     backend
         .fetch_anonymous(
@@ -201,7 +201,7 @@ fn fetch_anonymous_imports_when_receiver_has_a_tree_checkpoint_ref() {
         )
         .unwrap();
 
-    let backend = Git2Backend::without_credential_helpers();
+    let backend = Git2Backend::new();
     backend
         .fetch_anonymous(
             &receiver,
@@ -243,7 +243,7 @@ fn fetch_anonymous_imports_refs_to_objects_that_are_not_commits() {
         refs
     });
 
-    Git2Backend::without_credential_helpers()
+    Git2Backend::new()
         .fetch_anonymous(&receiver, &source.to_string_lossy(), &["+refs/*:refs/in/*"])
         .unwrap();
     let repo = git2::Repository::open(&receiver).unwrap();
@@ -261,7 +261,7 @@ fn anonymous_ports_refuse_non_local_peers_and_empty_refspecs_before_any_effect()
     let temp = TempDir::new("fetch-anon-refuse");
     let receiver = temp.path().join("receiver");
     init_repo_with_commit(&receiver, false, "receiver");
-    let backend = Git2Backend::without_credential_helpers();
+    let backend = Git2Backend::new();
 
     for peer in [
         "https://example.invalid/repo.git",
@@ -312,7 +312,7 @@ fn push_anonymous_updates_a_bare_receiver_and_reports_a_rejection_as_an_error() 
     let hub = temp.path().join("hub");
     let source_commit = init_repo_with_commit(&source, false, "source");
     init_repo_with_commit(&hub, true, "hub");
-    let backend = Git2Backend::without_credential_helpers();
+    let backend = Git2Backend::new();
 
     let result = backend
         .push_anonymous(
@@ -373,7 +373,7 @@ fn push_anonymous_into_a_non_bare_receiver_is_refused_by_libgit2() {
     let receiver = temp.path().join("receiver");
     init_repo_with_commit(&source, false, "source");
     init_repo_with_commit(&receiver, false, "receiver");
-    let backend = Git2Backend::without_credential_helpers();
+    let backend = Git2Backend::new();
     let before = backend.read_ref(&receiver, "refs/heads/main").unwrap();
     let error = backend
         .push_anonymous(
@@ -421,7 +421,7 @@ fn anonymous_ports_stay_local_for_a_peer_path_containing_a_colon() {
     let source_commit = init_repo_with_commit(&source, false, "source");
     init_repo_with_commit(&receiver, false, "receiver");
     init_repo_with_commit(&hub, true, "hub");
-    let backend = Git2Backend::without_credential_helpers();
+    let backend = Git2Backend::new();
 
     let fetched = backend
         .fetch_anonymous(
@@ -466,7 +466,7 @@ fn adapter_maps_every_port_method_onto_the_backend() {
     let source_commit = init_repo_with_commit(&source, false, "source");
     init_repo_with_commit(&receiver, false, "receiver");
     init_repo_with_commit(&hub, true, "hub");
-    let backend = Git2Backend::without_credential_helpers();
+    let backend = Git2Backend::new();
     let mut transport = BackendLocalTransport::new(&backend);
 
     let head = transport

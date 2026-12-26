@@ -147,7 +147,7 @@ mod tests {
     #[test]
     fn remote_identity_configuration_is_local_and_preflighted() {
         let temp = TempDir::new("remote-identity-config");
-        let backend = Git2Backend::without_credential_helpers();
+        let backend = Git2Backend::new();
         handle_create_workspace(create_workspace_request(temp.path()), "create").unwrap();
         backend
             .add_remote(temp.path(), "origin", "ssh://git@example.invalid/root")
@@ -220,7 +220,7 @@ mod tests {
     #[test]
     fn one_invalid_target_prevents_all_identity_writes() {
         let temp = TempDir::new("remote-identity-preflight");
-        let backend = Git2Backend::without_credential_helpers();
+        let backend = Git2Backend::new();
         handle_create_workspace(create_workspace_request(temp.path()), "create").unwrap();
         backend
             .add_remote(temp.path(), "origin", "ssh://git@example.invalid/root")

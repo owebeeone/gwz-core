@@ -6,7 +6,7 @@ use crate::git::GitBackend;
 fn clone_preserves_a_valid_marker_repair_and_its_index_state() {
     for staged in [false, true] {
         let fixture = family_workspace("valid-marker-repair");
-        let backend = Git2Backend::without_credential_helpers();
+        let backend = Git2Backend::new();
         // The production backend commits the changed lock below. Do not borrow
         // an author identity from the developer's global Git config: hosted
         // runners have none, and Git then refuses the commit.
@@ -75,7 +75,7 @@ fn clone_refuses_invalid_marker_work_before_allocation() {
     let fixture = family_workspace("invalid-marker-work");
     fs::write(fixture.root.join(CONF_INTEGRITY_MARKER_PATH), "not: [yaml").unwrap();
     let error = handle_clone_local_workspace(
-        &Git2Backend::without_credential_helpers(),
+        &Git2Backend::new(),
         &fixture.root,
         clone_request("A"),
         "invalid-marker",

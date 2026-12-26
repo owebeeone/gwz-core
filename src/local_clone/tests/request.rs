@@ -13,7 +13,7 @@ use crate::workspace_ops::{
 fn whole_workspace_local_operations_reject_selection_before_effects() {
     let temp = TempDir::new("local-selection-refusal");
     let root = workspace(&temp);
-    let backend = Git2Backend::without_credential_helpers();
+    let backend = Git2Backend::new();
     for selection in [
         crate::Selection {
             targets: vec!["@all".into()],
@@ -109,7 +109,7 @@ fn merge_request(op: crate::MergeOp, selector: Option<&str>) -> crate::MergeRequ
 fn clone_local_refuses_unsupported_after_shape_and_before_any_family_file() {
     let temp = TempDir::new("clone-local");
     let root = workspace(&temp);
-    let backend = Git2Backend::without_credential_helpers();
+    let backend = Git2Backend::new();
 
     let error =
         handle_clone_local_workspace(&backend, &root, clone_request("A", None), "op-1", &NullSink)
@@ -173,7 +173,7 @@ fn clone_local_refuses_unsupported_after_shape_and_before_any_family_file() {
 fn local_family_ops_refuse_unsupported_without_writing() {
     let temp = TempDir::new("local-family");
     let root = workspace(&temp);
-    let backend = Git2Backend::without_credential_helpers();
+    let backend = Git2Backend::new();
 
     // W2 (lane S landed the real store): a `list` in a workspace that is not a
     // family member observes no family and answers with an empty member list --
@@ -245,7 +245,7 @@ fn local_family_ops_refuse_unsupported_without_writing() {
 fn family_merge_refuses_in_order_and_plain_merges_reach_the_engine() {
     let temp = TempDir::new("family-merge");
     let root = workspace(&temp);
-    let backend = Git2Backend::without_credential_helpers();
+    let backend = Git2Backend::new();
 
     // A family selector on a non-start op is malformed before anything else.
     let error = handle_merge_with_local_family(
@@ -335,7 +335,7 @@ fn family_merge_refuses_in_order_and_plain_merges_reach_the_engine() {
 fn a_malformed_family_start_is_refused_with_the_engine_code_before_any_import() {
     let temp = TempDir::new("family-merge-shape");
     let root = workspace(&temp);
-    let backend = Git2Backend::without_credential_helpers();
+    let backend = Git2Backend::new();
 
     let mut whitespace = merge_request(crate::MergeOp::Start, Some("A"));
     whitespace.message = Some(" \t\n".to_owned());

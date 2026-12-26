@@ -101,7 +101,7 @@ fn fetch(
 #[test]
 fn a_partial_fetch_lists_each_failed_and_refused_members_error_in_errors() {
     let temp = TempDir::new("partial-fetch-errors");
-    let backend = Git2Backend::without_credential_helpers();
+    let backend = Git2Backend::new();
     let _remotes = fetch_workspace(&backend, &temp);
 
     let live = fetch(&backend, &temp, request_meta_with_workspace());
@@ -132,7 +132,7 @@ fn a_partial_fetch_lists_each_failed_and_refused_members_error_in_errors() {
 #[test]
 fn a_rejected_fetch_lists_each_refused_members_error_in_errors() {
     let temp = TempDir::new("rejected-fetch-errors");
-    let backend = Git2Backend::without_credential_helpers();
+    let backend = Git2Backend::new();
     let _remotes = fetch_workspace(&backend, &temp);
     let policy = crate::OperationPolicy {
         remote: Some("nope".to_owned()),
@@ -160,7 +160,7 @@ fn a_rejected_fetch_lists_each_refused_members_error_in_errors() {
 #[test]
 fn a_failed_fetch_lists_each_failed_members_error_in_errors() {
     let temp = TempDir::new("failed-fetch-errors");
-    let backend = Git2Backend::without_credential_helpers();
+    let backend = Git2Backend::new();
     let _remotes = two_member_workspace(&backend, &temp);
 
     let answered = fetch(&backend, &temp, request_meta_with_workspace());
@@ -189,7 +189,7 @@ fn a_failed_fetch_lists_each_failed_members_error_in_errors() {
 #[test]
 fn a_partial_push_lists_the_failed_member_and_the_refused_root_in_errors() {
     let temp = TempDir::new("partial-push-errors");
-    let backend = Git2Backend::without_credential_helpers();
+    let backend = Git2Backend::new();
     handle_create_workspace(create_workspace_request(temp.path()), "op_create").unwrap();
     let root_remote = temp.path().join("root.git");
     init_bare_main(&root_remote);
@@ -276,7 +276,7 @@ fn push_to_nope(
 #[test]
 fn a_rejected_push_lists_each_refused_members_error_in_errors() {
     let temp = TempDir::new("rejected-push-errors");
-    let backend = Git2Backend::without_credential_helpers();
+    let backend = Git2Backend::new();
     let _remotes = two_member_workspace(&backend, &temp);
 
     let refused = push_to_nope(&backend, &temp, request_meta_with_workspace());
@@ -296,7 +296,7 @@ fn a_rejected_push_lists_each_refused_members_error_in_errors() {
 #[test]
 fn a_successful_push_with_skipped_members_keeps_errors_empty() {
     let temp = TempDir::new("skipped-push-errors");
-    let backend = Git2Backend::without_credential_helpers();
+    let backend = Git2Backend::new();
     let _remotes = two_member_workspace(&backend, &temp);
     let meta = crate::RequestMeta {
         selection: Some(crate::Selection {
@@ -325,7 +325,7 @@ fn a_successful_push_with_skipped_members_keeps_errors_empty() {
 #[test]
 fn a_rejected_status_lists_each_refused_members_error_in_errors() {
     let temp = TempDir::new("rejected-status-errors");
-    let backend = Git2Backend::without_credential_helpers();
+    let backend = Git2Backend::new();
     let _remotes = two_member_workspace(&backend, &temp);
     let mut manifest = crate::artifact::read_manifest(temp.path()).unwrap();
     manifest.members[1].source_kind = crate::artifact::ArtifactSourceKind::Archive;

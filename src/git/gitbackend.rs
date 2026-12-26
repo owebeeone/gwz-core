@@ -71,9 +71,7 @@ pub(crate) use preservation_root::{FaultBoundary, fail_next_at, run_next_at};
 #[cfg(test)]
 pub(crate) use stash_support::stash_message_matches_gwz_prefix;
 #[cfg(test)]
-pub(crate) use transport_support::{
-    Server, helper_credential, remote_callbacks, remote_credential,
-};
+pub(crate) use transport_support::{Server, remote_callbacks};
 
 use backend::{
     record_preparation_call, run_before_prepared_execution, run_before_preservation_stash,

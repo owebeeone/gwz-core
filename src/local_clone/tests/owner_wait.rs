@@ -65,7 +65,7 @@ fn create(
     fixture: &FamilyFixture,
     request: crate::CloneLocalWorkspaceRequest,
 ) -> ModelResult<String> {
-    let backend = Git2Backend::without_credential_helpers();
+    let backend = Git2Backend::new();
     handle_clone_local_workspace(&backend, &fixture.root, request, "op-clone", &NullSink)
         .map(|response| response.response.meta.message.unwrap_or_default())
 }
@@ -104,7 +104,7 @@ fn an_owner_token_is_recorded_once_and_reported_by_the_listing() {
 
     // `B`'s create rewrote the index several times after `A` was reserved,
     // and never touched `A`'s token: nothing sets, changes or clears it.
-    let backend = Git2Backend::without_credential_helpers();
+    let backend = Git2Backend::new();
     let listing = handle_local_family(
         &backend,
         &fixture.root,

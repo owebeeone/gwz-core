@@ -121,7 +121,7 @@ fn commit_workspace_configuration(root: &Path) {
 
 fn family(label: &str, members: &[&str]) -> Family {
     let tree = gwz_local_testrepo::TempTree::new(label);
-    let backend = Git2Backend::without_credential_helpers();
+    let backend = Git2Backend::new();
     let root = workspace_with_members(&tree, &backend, members);
     handle_clone_local_workspace(
         &backend,
@@ -1007,7 +1007,7 @@ fn a_partial_import_leaves_its_refs_refuses_and_a_retry_succeeds_under_a_fresh_i
 /// workspace.
 #[test]
 fn an_ordinary_merge_is_the_engines_own_answer_and_touches_no_family_state() {
-    let backend = Git2Backend::without_credential_helpers();
+    let backend = Git2Backend::new();
     let twins: Vec<(gwz_local_testrepo::TempTree, PathBuf)> = ["ordinary-a", "ordinary-b"]
         .into_iter()
         .map(|label| {

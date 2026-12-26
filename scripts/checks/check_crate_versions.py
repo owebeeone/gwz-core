@@ -82,7 +82,7 @@ DEPENDENCY_KINDS = VERSIONED_KINDS + PATH_ONLY_KINDS
 INTERNAL_PREFIX = "gwz-"
 # Published from the gwz-crates and git2-rs repositories, on their own version lines.
 NEIGHBOUR_CRATES = (
-    "gwz-connect", "gwz-credentials", "gwz-git-url", "gwz-git2", "gwz-libgit2-sys", "gwz-process",
+    "gwz-connect", "gwz-git-url", "gwz-git2", "gwz-libgit2-sys", "gwz-process",
 )
 INTERNAL_VERSION = re.compile(r"^0\.0\.[0-9]+$")
 PRODUCT_VERSION = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+(?:-rc\.[0-9]+)?$")

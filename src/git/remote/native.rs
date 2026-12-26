@@ -13,10 +13,7 @@ use crate::model::ModelResult;
 macro_rules! contact {
     ($name:ident($($arg:ident: $arg_type:ty),*) -> $result:ty => $module:ident::$function:ident) => {
         fn $name(&self, call: &CallContext $(, $arg: $arg_type)*) -> ModelResult<$result> {
-            run(call, || {
-                $module::$function(self, call $(, $arg)*)
-                    .inspect_err(|_| self.end_if_interrupted(call))
-            })
+            run(call, || $module::$function(self, call $(, $arg)*))
         }
     };
 }

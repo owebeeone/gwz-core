@@ -61,7 +61,7 @@ fn rows(response: &crate::LocalFamilyResponse) -> Vec<Row> {
 
 fn list_from(start: &Path) -> crate::LocalFamilyResponse {
     handle_local_family(
-        &Git2Backend::without_credential_helpers(),
+        &Git2Backend::new(),
         start,
         list_request(),
         "op-list",
@@ -109,7 +109,7 @@ impl Cancellation for CancelWhenExists {
 #[test]
 fn the_family_lists_root_and_a_ready_from_the_root_and_from_the_clone() {
     let fixture = family_workspace("list-ready");
-    let backend = Git2Backend::without_credential_helpers();
+    let backend = Git2Backend::new();
     handle_clone_local_workspace(
         &backend,
         &fixture.root,
@@ -167,7 +167,7 @@ fn an_interrupted_create_lists_as_incomplete_and_a_removed_tree_as_missing() {
     let dest = fixture.sibling("A");
     let validated = validate_clone_local(&clone_request("A")).unwrap();
     create::clone_local(
-        &Git2Backend::without_credential_helpers(),
+        &Git2Backend::new(),
         &fixture.root,
         &fixture.root,
         &validated,

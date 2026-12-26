@@ -1,8 +1,8 @@
 //! How a call to a remote ends when its operation is cancelled.
 //!
-//! libgit2 can be stopped only from its callbacks, which it does not call while
-//! it waits for a server. A program that is not to wait for that ends then; see
-//! [`Git2Backend::ending_process_with`](crate::git::Git2Backend::ending_process_with).
+//! A connector returns then. libgit2 at work with a folder can be stopped only from its
+//! callbacks, which it does not call all the time. A program that is not to wait for that
+//! ends; see [`Git2Backend::ending_process_with`](crate::git::Git2Backend::ending_process_with).
 
 use gwz_connect::{CallContext, CancelGuard};
 

@@ -7,10 +7,6 @@ rust_library(
     name = "git2",
     srcs = glob(["src/**/*.rs"]),
     crate_features = [
-        "cred",
-        "https",
-        "openssl-probe",
-        "openssl-sys",
         "unstable-sha256",
         "vendored-libgit2",
     ],
@@ -22,14 +18,7 @@ rust_library(
         "@gwz_core_crates//:bitflags",
         "@gwz_core_crates//:libc",
         "@gwz_core_crates//:log",
-        "@gwz_core_crates//:url",
         "@gwz_libgit2_sys//:libgit2_sys",
-    ] + select({
-        "@platforms//os:linux": [
-            "@gwz_core_crates//:openssl-probe",
-            "@gwz_core_crates//:openssl-sys",
-        ],
-        "//conditions:default": [],
-    }),
+    ],
     visibility = ["//visibility:public"],
 )

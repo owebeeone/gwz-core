@@ -13,7 +13,7 @@ mod m3_review;
 #[test]
 fn root_stash_push_list_and_pop_use_the_coordinated_bundle() {
     let temp = TempDir::new("root-stash-recovery");
-    let backend = crate::git::Git2Backend::without_credential_helpers();
+    let backend = crate::git::Git2Backend::new();
     let _fixture = init_one_member_workspace(temp.path(), &backend, "root-stash-source");
     set_identity(temp.path());
     fs::write(temp.path().join("root.txt"), "before\n").unwrap();

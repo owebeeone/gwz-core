@@ -14,10 +14,10 @@ use gwz_connect::{
 use gwz_connect_testkit::{Fake, Step};
 use gwz_git_url::Address;
 
-use super::served::Served;
 use super::*;
 use crate::model::ErrorCode;
 use crate::test_backend::{CloneRepo, call};
+use crate::test_support::Served;
 
 /// Neither host exists, so only a connector reaches them.
 const HOSTS: [&str; 2] = ["ssh://git@nowhere.invalid/", "http://nowhere.invalid/"];
@@ -279,7 +279,7 @@ fn a_clone_that_the_settings_send_elsewhere_still_uses_the_connector() {
 }
 
 #[test]
-fn an_address_that_the_connector_does_not_serve_is_reached_as_before() {
+fn of_the_addresses_that_the_connector_does_not_serve_only_a_folder_is_used() {
     let temp = TempDir::new("not-served");
     let source = repositories(&temp, 1);
     let served = Served::new(temp.path().join("served"));
@@ -292,7 +292,7 @@ fn an_address_that_the_connector_does_not_serve_is_reached_as_before() {
         backend.head(&source).unwrap().commit
     );
     let git = backend.ls_remote_url(&call(), &clone, "git://127.0.0.1:1/r", "origin", None);
-    assert_eq!(git.unwrap_err().code, ErrorCode::RemoteUnreachable);
+    assert_eq!(git.unwrap_err().code, ErrorCode::InvalidRequest);
     assert!(served.opened.lock().unwrap().is_empty());
 }
 
@@ -325,27 +325,38 @@ fn the_configured_key_goes_to_the_connector_and_its_use_is_reported() {
 }
 
 #[test]
-fn an_address_over_ssh_that_no_connector_serves_is_refused() {
+fn without_a_connector_no_address_of_a_network_is_reached() {
     // libgit2 cannot reach it, whoever asks.
-    assert!(!git2::Version::get().ssh());
-    let temp = TempDir::new("ssh-not-served");
+    assert!(!git2::Version::get().ssh() && !git2::Version::get().https());
+    let temp = TempDir::new("not-served-at-all");
     let repo = repositories(&temp, 1);
-    for url in [
-        "ssh://git@127.0.0.1:1/r",
-        "git@127.0.0.1:r",
-        "git+ssh://127.0.0.1/r",
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let ssh = "this program has given GWZ no way";
+    for (url, cause) in [
+        (format!("ssh://git@127.0.0.1:{port}/r"), ssh),
+        ("git@127.0.0.1:r".to_owned(), ssh),
+        (format!("git+ssh://127.0.0.1:{port}/r"), ssh),
+        (format!("https://127.0.0.1:{port}/r"), ssh),
+        (format!("http://127.0.0.1:{port}/r"), ssh),
+        (format!("git://127.0.0.1:{port}/r"), "does not use git://"),
     ] {
+        let url = url.as_str();
         let backend = Git2Backend::new();
         run_git(&repo, &["config", "remote.origin.url", url]);
         let codes = calls(&backend, &call(), &repo, url);
         assert_eq!(codes, vec![ErrorCode::InvalidRequest; 7], "{url}");
         let error = backend.fetch(&call(), &repo, "origin").unwrap_err();
-        for cause in ["this program has given GWZ no way", "set HOME"] {
-            assert!(error.message.contains(cause), "{}", error.message);
-        }
+        assert!(error.message.contains(cause), "{}", error.message);
+        // Nor does libgit2 itself, asked past GWZ's own check.
+        let opened = git2::Repository::open(&repo).unwrap();
+        let mut remote = opened.remote_anonymous(url).unwrap();
+        assert!(remote.connect(git2::Direction::Fetch).is_err(), "{url}");
         let rows = backend.observations.snapshot();
         assert!(rows.iter().all(|row| row.connection.is_none()));
     }
+    assert!(listener.accept().is_err(), "somebody has called");
 }
 
 /// Reports, for each open, the next of these.
@@ -504,7 +515,7 @@ fn a_failure_of_the_connector_keeps_its_kind() {
     }
 }
 
-/// The process need not end for it, as it must when libgit2 has the connection.
+/// The process need not end for it, as it must when libgit2 reads a folder.
 #[test]
 fn a_cancel_or_a_deadline_ends_a_call_that_hangs() {
     let temp = TempDir::new("served-hangs");
@@ -517,7 +528,7 @@ fn a_cancel_or_a_deadline_ends_a_call_that_hangs() {
     let end = Arc::clone(&ended);
     let fake = Fake::new(Shape::Conversation, |_, _| vec![Step::Open, Step::Hang]);
     let backend = Git2Backend::new()
-        .ending_process_with(move || end.store(true, Ordering::SeqCst), || false)
+        .ending_process_with(move || end.store(true, Ordering::SeqCst))
         .reaching_remotes_through(Arc::new(fake));
     let soon = Duration::from_millis(100);
     for (deadline, code) in [

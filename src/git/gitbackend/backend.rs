@@ -4,27 +4,14 @@ use std::path::PathBuf;
 #[cfg(test)]
 use super::*;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum CredentialHelperPolicy {
-    Disabled,
-    AllowConfigured,
-}
-
-/// See [`Git2Backend::ending_process_with`].
-#[derive(Clone)]
-pub(crate) struct Process {
-    pub(crate) end: std::sync::Arc<dyn Fn() + Send + Sync>,
-    interrupted: std::sync::Arc<dyn Fn() -> bool + Send + Sync>,
-}
-
 #[derive(Clone)]
 pub struct Git2Repository {
     pub(crate) filesystem: std::sync::Arc<dyn crate::filesystem::FileSystem>,
-    pub(crate) credential_helpers: CredentialHelperPolicy,
     pub(crate) identities: super::transport_support::identity::Selection,
     pub(crate) observations: super::transport_observations::TransportObservations,
     pub(crate) programs: crate::git::programs::Programs,
-    pub(crate) process: Option<Process>,
+    /// See [`Git2Backend::ending_process_with`].
+    pub(crate) end_process: Option<std::sync::Arc<dyn Fn() + Send + Sync>>,
     pub(crate) connector: Option<std::sync::Arc<dyn gwz_connect::Connector>>,
     /// What the connector may have open to one host at a time.
     pub(crate) per_host: Option<NonZeroUsize>,
@@ -39,7 +26,6 @@ impl std::fmt::Debug for Git2Repository {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("Git2Repository")
-            .field("credential_helpers", &self.credential_helpers)
             .field("identities", &self.identities)
             .field("observations", &self.observations)
             .finish_non_exhaustive()
@@ -48,7 +34,7 @@ impl std::fmt::Debug for Git2Repository {
 
 impl PartialEq for Git2Backend {
     fn eq(&self, other: &Self) -> bool {
-        self.credential_helpers == other.credential_helpers && self.identities == other.identities
+        self.identities == other.identities
     }
 }
 impl Eq for Git2Backend {}
@@ -59,11 +45,10 @@ impl Git2Backend {
         super::transport_support::ensure_server_timeout();
         Self {
             filesystem: crate::filesystem::native_filesystem(),
-            credential_helpers: CredentialHelperPolicy::AllowConfigured,
             identities: Default::default(),
             observations: Default::default(),
             programs: Default::default(),
-            process: None,
+            end_process: None,
             connector: None,
             per_host: NonZeroUsize::new(crate::operation::DEFAULT_MAX_PER_HOST),
             home: None,
@@ -83,31 +68,13 @@ impl Git2Backend {
         }
     }
 
-    pub fn without_credential_helpers() -> Self {
-        Self {
-            credential_helpers: CredentialHelperPolicy::Disabled,
-            ..Self::new()
-        }
-    }
-
     /// The same backend, for a program that ends when its operation is cancelled.
-    /// A cancel calls `end`, which is not to return, if libgit2 is then at work
-    /// with a remote: nothing can stop it there. It does not if every such call
-    /// is asking a credential helper: the cancel ends that, and so the call.
-    ///
-    /// A signal can also end libgit2's wait before the program has cancelled.
-    /// `interrupted` tells whether one has come; then a failed call ends the
-    /// process too, and is not taken for a failure of the network.
-    pub fn ending_process_with(
-        self,
-        end: impl Fn() + Send + Sync + 'static,
-        interrupted: impl Fn() -> bool + Send + Sync + 'static,
-    ) -> Self {
+    /// A cancel calls `end`, which is not to return, if libgit2 is then at work with a
+    /// remote that is a folder: it may not look at the cancel for a while. A call that
+    /// a connector carries returns by itself.
+    pub fn ending_process_with(self, end: impl Fn() + Send + Sync + 'static) -> Self {
         Self {
-            process: Some(Process {
-                end: std::sync::Arc::new(end),
-                interrupted: std::sync::Arc::new(interrupted),
-            }),
+            end_process: Some(std::sync::Arc::new(end)),
             ..self
         }
     }
@@ -121,9 +88,9 @@ impl Git2Backend {
         }
     }
 
-    /// The same backend, reaching every remote that `connector` serves through it and
-    /// in no other way. libgit2 reaches the others itself, but none over SSH: without a
-    /// connector for it such an address is refused.
+    /// The same backend, reaching every remote that `connector` serves through it.
+    /// Of the others only a folder on this machine can be used: any other address
+    /// is refused. `connector` also decides how to sign in.
     pub fn reaching_remotes_through(
         self,
         connector: std::sync::Arc<dyn gwz_connect::Connector>,
@@ -131,16 +98,6 @@ impl Git2Backend {
         Self {
             connector: Some(connector),
             ..self
-        }
-    }
-
-    /// To be called when a call to a remote has failed.
-    pub(crate) fn end_if_interrupted(&self, call: &gwz_connect::CallContext) {
-        if let Some(process) = &self.process
-            && (process.interrupted)()
-            && !call.cancel().is_cancelled()
-        {
-            (process.end)();
         }
     }
 
