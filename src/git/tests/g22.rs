@@ -296,7 +296,8 @@ fn the_configured_key_goes_to_the_connector_and_its_use_is_reported() {
     assert_eq!(row.authenticated, Some(true));
     // A call without a sign-in by hand still counts against the usual limit.
     let limits = served.limits.lock().unwrap();
-    assert_eq!(*limits, [NonZeroUsize::new(8)]);
+    let usual = NonZeroUsize::new(crate::operation::DEFAULT_MAX_PER_HOST);
+    assert_eq!(*limits, [usual]);
 }
 
 #[test]
