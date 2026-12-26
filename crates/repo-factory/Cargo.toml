@@ -25,7 +25,7 @@ path = "src/lib.rs"
 test-support = []
 
 [dependencies]
-gwz-git-url = { path = "../../../gwz-crates/crates/gwz-git-url", version = "0.1.0" }
+gwz-git-url = { path = "../../../gwz-crates/crates/gwz-git-url", version = "0.2.0" }
 gwz-repo-contract = { path = "../repo-contract", version = "0.0.14" }
 
 [dev-dependencies]

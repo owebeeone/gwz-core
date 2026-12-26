@@ -390,8 +390,9 @@ fn a_call_reports_how_it_signed_in() {
         (IdentityKind::Agent, Method::Agent),
         (IdentityKind::KeyFile, Method::File),
         (IdentityKind::Helper, Method::Helper),
-        // The protocol has no word for that of the address.
+        // The protocol has no word for that of the address, or the Windows session.
         (IdentityKind::Password, Method::Unknown),
+        (IdentityKind::Session, Method::Unknown),
     ];
     let reports = kinds.map(|(kind, _)| Report {
         identity: Some(kind),
@@ -458,6 +459,8 @@ fn a_failure_of_the_connector_keeps_its_kind() {
         (FailureKind::ServerRefused, ErrorCode::RemoteRejected),
         (FailureKind::Protocol, ErrorCode::RemoteProtocolError),
         (FailureKind::Busy, ErrorCode::RemoteBusy),
+        (FailureKind::ProxyRefused, ErrorCode::RemoteUnreachable),
+        (FailureKind::BadSetting, ErrorCode::InvalidRequest),
     ] {
         for shape in [Shape::Conversation, Shape::Requests] {
             for list in [None, Some(&b"00"[..])] {

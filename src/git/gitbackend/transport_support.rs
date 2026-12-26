@@ -230,6 +230,7 @@ pub(crate) fn remote_callbacks<'a>(
             choice: Choice {
                 identity: identity.map(|identity| identity.path),
                 per_host: backend.per_host,
+                ..Choice::default()
             },
             attempt: attempt.clone(),
             line: Default::default(),

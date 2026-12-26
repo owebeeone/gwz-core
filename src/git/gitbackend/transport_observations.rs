@@ -132,7 +132,9 @@ impl TransportAttempt {
             Some(IdentityKind::Agent) => self.offered(crate::TransportCredentialMethod::Agent),
             Some(IdentityKind::KeyFile) => self.offered(crate::TransportCredentialMethod::File),
             Some(IdentityKind::Helper) => self.offered(crate::TransportCredentialMethod::Helper),
-            Some(IdentityKind::Password) => self.offered(crate::TransportCredentialMethod::Unknown),
+            Some(IdentityKind::Password | IdentityKind::Session) => {
+                self.offered(crate::TransportCredentialMethod::Unknown);
+            }
             None => {}
         }
     }

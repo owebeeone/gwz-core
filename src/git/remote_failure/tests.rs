@@ -368,6 +368,8 @@ fn every_kind_has_its_own_code_and_keeps_the_text() {
         (FailureKind::Protocol, ErrorCode::RemoteProtocolError, 78),
         (FailureKind::Cancelled, ErrorCode::Cancelled, 79),
         (FailureKind::Busy, ErrorCode::RemoteBusy, 80),
+        (FailureKind::ProxyRefused, ErrorCode::RemoteUnreachable, 73),
+        (FailureKind::BadSetting, ErrorCode::InvalidRequest, 1),
     ];
     for (kind, expected, wire) in table {
         assert_eq!(code(kind), expected);

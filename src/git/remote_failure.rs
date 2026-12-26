@@ -57,7 +57,9 @@ fn introduction(address: Option<&Address>) -> String {
 /// The wire code of each kind of failure.
 fn code(kind: FailureKind) -> ErrorCode {
     match kind {
-        FailureKind::Unreachable => ErrorCode::RemoteUnreachable,
+        // A proxy that refuses is no answer of the server.
+        FailureKind::Unreachable | FailureKind::ProxyRefused => ErrorCode::RemoteUnreachable,
+        FailureKind::BadSetting => ErrorCode::InvalidRequest,
         FailureKind::TimedOut => ErrorCode::RemoteTimedOut,
         FailureKind::ConnectionLost => ErrorCode::ConnectionLost,
         FailureKind::SignInRefused => ErrorCode::SignInRefused,
