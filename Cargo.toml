@@ -2,7 +2,7 @@
 name = "gwz-core"
 version = "1.0.23"
 edition = "2024"
-license = "GPL-2.0-only"
+license = "GPL-2.0-or-later"
 rust-version = "1.95"
 repository = "https://github.com/owebeeone/gwz-core"
 description = "Core library and wire protocol of GWZ, the Git workspace zone: one root repository coordinating registered member repositories, with local clone families for parallel work."

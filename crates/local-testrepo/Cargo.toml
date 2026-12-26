@@ -19,7 +19,7 @@ name = "gwz-local-testrepo"
 version = "0.0.13"
 edition = "2024"
 rust-version = "1.95"
-license = "GPL-2.0-only"
+license = "GPL-2.0-or-later"
 description = "GWZ local clone: dev-only real Git and temporary-tree fixtures (test harness)."
 publish = false
 

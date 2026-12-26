@@ -7,14 +7,14 @@ name = "gwz-local-disposal"
 version = "0.0.13"
 edition = "2024"
 rust-version = "1.95"
-license = "GPL-2.0-only"
+license = "GPL-2.0-or-later"
 description = "An internal component crate of GWZ's local clone: explicit keep/disband and one-shot disposal."
 repository = "https://github.com/owebeeone/gwz-core"
 readme = "README.md"
 keywords = ["gwz", "git", "workspace", "internal"]
 # What the registry package carries (dev-docs/GwzCratesIoPlan.md D4). No
 # `LICENSE` entry: the SPDX `license` field above is what crates.io reads, and
-# the repository's single GPL-2.0-only text is not copied per crate.
+# the repository's single GPL-2.0-or-later text is not copied per crate.
 # Anchored with a leading `/`, as gwz-core's own list explains.
 include = ["/Cargo.toml", "/src/**", "/README.md"]
 

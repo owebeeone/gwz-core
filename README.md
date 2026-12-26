@@ -90,4 +90,5 @@ binary or binding repositories to that revision.
 
 ## License
 
-`gwz-core` is licensed under GPL-2.0-only, the same license family used by Git.
+`gwz-core` is licensed under the GNU General Public License, version 2 or (at your option)
+any later version (`GPL-2.0-or-later`).

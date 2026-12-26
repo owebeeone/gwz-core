@@ -100,7 +100,7 @@ def core_manifest(version: str, internal_version: str, crates: tuple[str, ...]) 
         'name = "gwz-core"',
         f'version = "{version}"',
         'edition = "2024"',
-        'license = "GPL-2.0-only"',
+        'license = "GPL-2.0-or-later"',
         'repository = "https://github.com/owebeeone/gwz-core"',
         "",
         "[dependencies]",
@@ -128,7 +128,7 @@ def crate_manifest(name: str, internal_version: str) -> str:
         f'name = "{name}"',
         f'version = "{internal_version}"',
         'edition = "2024"',
-        'license = "GPL-2.0-only"',
+        'license = "GPL-2.0-or-later"',
         f'description = "An internal component crate of GWZ: {name}."',
     ]
     if name == FIXTURES_CRATE:
@@ -456,7 +456,7 @@ class CrateVersionGateTests(unittest.TestCase):
         for field, line in (
             ("repository", 'repository = "https://github.com/owebeeone/gwz-core"\n'),
             ("readme", 'readme = "README.md"\n'),
-            ("license", 'license = "GPL-2.0-only"\n'),
+            ("license", 'license = "GPL-2.0-or-later"\n'),
             ("description", f'description = "An internal component crate of GWZ: {EDGE_CRATE}."\n'),
         ):
             with self.subTest(field=field):
