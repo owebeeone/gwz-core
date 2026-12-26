@@ -1,6 +1,8 @@
 //! What a helper is asked about, for each form in which libgit2 tells an address.
 //! `gwz-cli`'s `sign_in_host` test runs the real commands.
 
+use gwz_connect::Redirects;
+
 use super::*;
 
 fn repository() -> (tempfile::TempDir, git2::Repository) {
@@ -271,8 +273,8 @@ fn a_number_is_a_host_only_as_everybody_writes_it() {
     }
 }
 
-/// Notes the proxy of a call, and refuses it.
-struct Noting(std::sync::Mutex<Vec<Option<String>>>);
+/// Notes the proxy of a call and what it says about redirects, and refuses it.
+struct Noting(std::sync::Mutex<Vec<(Option<String>, Redirects)>>);
 
 impl Connector for Noting {
     fn shape(&self, _: &Address) -> Option<Shape> {
@@ -287,15 +289,15 @@ impl Connector for Noting {
         choice: &gwz_connect::Choice,
     ) -> Result<Box<dyn gwz_connect::Exchange>, gwz_connect::Failure> {
         let proxy = choice.proxy.as_ref().map(|proxy| proxy.0.clone());
-        self.0.lock().unwrap().push(proxy);
+        self.0.lock().unwrap().push((proxy, choice.redirects));
         let kind = gwz_connect::FailureKind::Unreachable;
         Err(gwz_connect::Failure::new(kind, "not today"))
     }
 }
 
-/// As with `includeIf "gitdir:..."`, which says nothing before there is a repository.
-#[test]
-fn a_clone_uses_the_proxy_that_only_its_new_repository_knows() {
+/// What a connector is told by a clone whose repository alone has these settings, as with
+/// `includeIf "gitdir:..."`, which says nothing before there is a repository.
+fn told_by_a_clone(settings: &[(&str, &str)]) -> Vec<(Option<String>, Redirects)> {
     let noting = Arc::new(Noting(Default::default()));
     let backend = Git2Backend::new().reaching_remotes_through(noting.clone());
     let call = crate::test_backend::call();
@@ -310,11 +312,53 @@ fn a_clone_uses_the_proxy_that_only_its_new_repository_knows() {
             &call, &backend, None, &attempt, server, None,
         );
         let mut config = repo.config()?;
-        config.set_str("http.proxy", "http://inside.test")?;
+        for (name, value) in settings {
+            config.set_str(name, value)?;
+        }
         let mut remote = server.create(&repo, "origin", url)?;
         remote.fetch(&["main"], Some(&mut options), None)
     });
     assert!(result.is_err());
-    let told = noting.0.lock().unwrap().clone();
-    assert_eq!(told, [Some("http://inside.test".to_owned())]);
+    noting.0.lock().unwrap().clone()
+}
+
+#[test]
+fn a_clone_uses_the_proxy_that_only_its_new_repository_knows() {
+    let told = told_by_a_clone(&[("http.proxy", "http://inside.test")]);
+    let proxy = Some("http://inside.test".to_owned());
+    assert_eq!(told, [(proxy, Redirects::Follow)]);
+}
+
+#[test]
+fn a_connector_is_told_whether_to_follow_a_redirect() {
+    use Redirects::{Follow, Refuse};
+    for (value, expected) in [
+        ("initial", Follow),
+        ("Initial", Follow),
+        ("true", Follow),
+        ("yes", Follow),
+        ("false", Refuse),
+        ("0", Refuse),
+        ("maybe", Refuse),
+    ] {
+        let told = told_by_a_clone(&[("http.followRedirects", value)]);
+        assert_eq!(told, [(None, expected)], "{value}");
+    }
+}
+
+/// It follows them itself, and signs in nowhere else.
+#[test]
+fn a_call_through_a_connector_is_not_made_again_where_it_is_led() {
+    let backend = Git2Backend::new().reaching_remotes_through(Arc::new(Noting(Default::default())));
+    let call = crate::test_backend::call();
+    let (_folder, repo) = repository();
+    let mut rounds = 0;
+    let result: Result<(), _> = reaching(&backend, &call, Some(&repo), "http://a/r", |_| {
+        rounds += 1;
+        let text = "cannot redirect from 'a' to 'b'";
+        let (code, class) = (git2::ErrorCode::GenericError, git2::ErrorClass::Net);
+        Err(git2::Error::new(code, class, text))
+    });
+    assert!(leads_elsewhere(&result.unwrap_err(), "a"));
+    assert_eq!(rounds, 1);
 }

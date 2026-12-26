@@ -8,13 +8,14 @@
 //! every system. So a call that may sign in follows redirects on its own host
 //! only, and one that is led elsewhere is made again and signs in to nobody, with
 //! no user name or password in its address either. It is not made where Windows
-//! could sign in all the same.
+//! could sign in all the same. A connector follows redirects by itself and signs in
+//! only where the address leads, so a call that one carries is made once.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gwz_connect::{CallContext, Connector, Shape};
+use gwz_connect::{CallContext, Connector, Redirects, Shape};
 use gwz_credentials::is_certain;
 use gwz_git_url::{Address, Kind, Platform, Problem, parse};
 
@@ -77,12 +78,13 @@ pub(crate) fn reaching<T>(
         result = work(&server);
     }
     // libgit2 follows only the first request, so nothing has been done yet.
+    let by_itself = server.route().is_none();
     let led_away = result.as_ref().err().is_some_and(|error| {
         let address = server.address.borrow();
         let host = address.as_ref().and_then(Address::host);
         host.is_some_and(|host| leads_elsewhere(error, host))
     });
-    if server.may_leave.get() && led_away {
+    if by_itself && server.may_leave.get() && led_away {
         go_on(call)?;
         server.elsewhere = true;
         result = work(&server);
@@ -163,6 +165,14 @@ impl Server {
         let connector = self.connector.as_ref();
         self.served
             .set(connector.and_then(|connector| connector.shape(address)));
+    }
+
+    /// What the settings say about redirects, for a connector.
+    pub(crate) fn followed(&self) -> Redirects {
+        match self.may_leave.get() {
+            true => Redirects::Follow,
+            false => Redirects::Refuse,
+        }
     }
 
     pub(crate) fn redirects(&self) -> git2::RemoteRedirect {

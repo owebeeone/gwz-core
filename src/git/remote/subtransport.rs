@@ -84,6 +84,8 @@ impl Line {
     }
 
     /// Finishes the exchange, or drops it if libgit2 gave up in the middle.
+    /// It asks every server to report on a push and calls none done without that, so
+    /// a push whose answer it did not read is one that it gave up.
     fn end(&mut self, call: &CallContext, shape: Shape) -> Result<(), Failure> {
         let complete = match shape {
             // libgit2 says goodbye, but not if it did not understand the list.

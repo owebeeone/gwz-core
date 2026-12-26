@@ -170,6 +170,30 @@ fn a_damaged_pack_fails_the_call_and_ends_its_exchange() {
     }
 }
 
+/// libgit2 asks every server for a report and reads the answer, so the whole push has
+/// left. It takes the missing report for a refusal, so nothing is told as done.
+#[test]
+fn a_push_that_the_server_makes_no_report_of_arrives_and_is_not_told_as_done() {
+    for host in HOSTS {
+        let temp = TempDir::new("no-report");
+        let source = repositories(&temp, 1);
+        let served = Served::with_fault(temp.path().join("served"), "no report");
+        let backend = through(Arc::clone(&served));
+        let url = format!("{host}r.git");
+        backend.add_remote(&source, "origin", &url).unwrap();
+        let pushed = backend.push(&call(), &source, "origin", "refs/heads/main:refs/heads/new");
+        assert_eq!(pushed.unwrap_err().code, ErrorCode::RemoteRejected, "{url}");
+        let bare = git2::Repository::open(temp.path().join("served/r.git")).unwrap();
+        assert!(bare.find_reference("refs/heads/new").is_ok(), "{url}");
+        let repo = git2::Repository::open(&source).unwrap();
+        assert!(repo.find_reference("refs/remotes/origin/new").is_err());
+        assert_eq!(served.live.load(Ordering::SeqCst), 0, "{url}");
+        // The server had come to its end, also where a list was an exchange of its own.
+        let opened = served.opened.lock().unwrap().len();
+        assert_eq!(served.finished.load(Ordering::SeqCst), opened, "{url}");
+    }
+}
+
 /// More commits on both sides than libgit2 names in one round.
 #[test]
 fn a_fetch_of_several_rounds_finds_what_both_sides_have() {

@@ -26,7 +26,8 @@ pub(crate) struct Served {
     pub(crate) finished: Arc<AtomicUsize>,
     /// The exchanges that were neither finished nor dropped.
     pub(crate) live: Arc<AtomicUsize>,
-    /// The call that panics, or `damage` to spoil a pack.
+    /// The call that panics, `damage` to spoil a pack, or `no report` for a server
+    /// that has none for a push.
     pub(crate) fault: &'static str,
 }
 
@@ -45,6 +46,15 @@ impl Served {
             live: Arc::default(),
             fault,
         })
+    }
+}
+
+/// Takes the capability out of a list, and out of a request, as a server that does not
+/// know it leaves it unread.
+fn without_report(data: &mut [u8]) {
+    let word = b"report-status";
+    while let Some(at) = data.windows(word.len()).position(|it| it == word) {
+        data[at..at + word.len()].fill(b'x');
     }
 }
 
@@ -136,6 +146,9 @@ impl Exchange for Conversation {
         }
         if self.first.is_empty() {
             let count = self.output.read(buffer).map_err(lost)?;
+            if self.fault == "no report" {
+                without_report(&mut buffer[..count]);
+            }
             let mut read = buffer[..count].windows(4);
             if self.fault == "damage"
                 && let Some(pack) = read.position(|it| it == b"PACK")
@@ -154,7 +167,11 @@ impl Exchange for Conversation {
         context.check()?;
         assert_ne!(self.fault, "write", "as the test wants");
         let input = self.input.as_mut().expect("a write after the answer");
-        input.write_all(data).map_err(lost)
+        let mut data = data.to_vec();
+        if self.fault == "no report" {
+            without_report(&mut data);
+        }
+        input.write_all(&data).map_err(lost)
     }
 
     fn finish(&mut self, context: &CallContext) -> Result<(), Failure> {

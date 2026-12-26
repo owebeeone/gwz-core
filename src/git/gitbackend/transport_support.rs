@@ -241,6 +241,7 @@ pub(crate) fn remote_callbacks<'a>(
             let mut carrier = carrier.clone();
             // Only now has a clone its repository, whose settings may be others.
             carrier.proxies = server.proxies();
+            carrier.choice.redirects = server.followed();
             Ok(carrier)
         });
     }
