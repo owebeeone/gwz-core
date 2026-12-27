@@ -4,8 +4,9 @@
 A connector (`gwz_connect::Connector`) reaches remotes and signs in, and the program that
 uses gwz-core gives it one. So the lock of gwz-core and its crates, with what their tests
 use, holds no crate that reads a credential, speaks a network protocol or encrypts for one.
-That also shows that the fork of git2 is built without its own network clients, whose
-features `https` and `ssh` bring `openssl-sys` and `libssh2-sys`.
+That also shows that the fork of git2 is built without its features `https` and `ssh`, which
+bring `openssl-sys` and `libssh2-sys`. That such a build has no client for `http://` and
+`git://` either is for a test to show: `libgit2_reaches_no_network_by_itself`.
 """
 from __future__ import annotations
 

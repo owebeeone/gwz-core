@@ -552,3 +552,18 @@ fn a_cancel_or_a_deadline_ends_a_call_that_hangs() {
     }
     assert!(!ended.load(Ordering::SeqCst));
 }
+
+/// The fork of git2 is built without a network client, so a call that went past the
+/// connector would fail, and not go out in the clear.
+#[test]
+fn libgit2_reaches_no_network_by_itself() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let address = listener.local_addr().unwrap();
+    for scheme in ["http", "https", "git", "ssh"] {
+        let url = format!("{scheme}://{address}/r.git");
+        let mut remote = git2::Remote::create_detached(url.as_str()).unwrap();
+        assert!(remote.connect(git2::Direction::Fetch).is_err(), "{scheme}");
+        assert!(listener.accept().is_err(), "{scheme} was contacted");
+    }
+}
