@@ -90,17 +90,22 @@ where
         )?;
         let policy = request.meta.policy.as_ref();
 
-        let mut targets = Vec::new();
-        for target in selected {
-            match target {
-                SelectedTarget::Root => {
-                    targets.push(FetchTarget::root(backend, &root, policy)?);
-                }
+        // Each repository is opened several times before its server is asked, so
+        // they are seen to side by side here too.
+        let jobs = resolve_jobs(policy.and_then(|policy| policy.concurrency));
+        let targets = par_map_per_host(
+            selected,
+            jobs,
+            jobs,
+            |_| None,
+            |target| match target {
+                SelectedTarget::Root => FetchTarget::root(backend, &root, policy),
                 SelectedTarget::Member(member) => {
-                    targets.push(FetchTarget::member(backend, &root, member, policy));
+                    Ok(FetchTarget::member(backend, &root, member, policy))
                 }
-            }
-        }
+            },
+        );
+        let targets = targets.into_iter().collect::<ModelResult<Vec<_>>>()?;
 
         // Authenticate every named remote before contacting any of them, as
         // push and pull do: a request that cannot reach one destination is
@@ -113,15 +118,20 @@ where
         )?;
 
         // Validate every contactable repository-local identity before fanout.
-        for target in targets.iter().filter(|target| {
+        let contactable = targets.iter().filter(|target| {
             target.refusal.is_none() && target.remote.is_some() && target.branch.is_some()
-        }) {
-            backend.validate_remote_identity(
-                &target.path,
-                target.remote.as_deref().expect("filtered remote"),
-                false,
-            )?;
-        }
+        });
+        let validated = par_map_per_host(
+            contactable.collect(),
+            jobs,
+            jobs,
+            |_| None,
+            |target| {
+                let remote = target.remote.as_deref().expect("filtered remote");
+                backend.validate_remote_identity(&target.path, remote, false)
+            },
+        );
+        validated.into_iter().collect::<ModelResult<()>>()?;
 
         if request.meta.dry_run.unwrap_or(false) {
             let rows: Vec<_> = targets.iter().map(FetchTarget::planned_row).collect();
@@ -134,7 +144,6 @@ where
         let emitter = EventEmitter::new(&context, events, progress_interval);
         emitter.operation_started();
 
-        let jobs = resolve_jobs(policy.and_then(|policy| policy.concurrency));
         let per_host = resolve_per_host(policy.and_then(|policy| policy.max_connections_per_host));
         let rows = par_map_per_host(
             targets,
