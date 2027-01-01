@@ -333,6 +333,7 @@ dependencies = [
  "gwz-repo-contract",
  "gwz-repo-factory",
  "gwz-repo-inspect",
+ "gwz-wire",
  "gwz-work-detector",
  "gwz-workspace-install",
  "libc",
@@ -473,6 +474,15 @@ dependencies = [
  "gwz-git2",
  "gwz-repo-contract",
  "tempfile",
+]
+
+[[package]]
+name = "gwz-wire"
+version = "0.2.0"
+dependencies = [
+ "cfg-if",
+ "gwz-connect",
+ "gwz-git-url",
 ]
 
 [[package]]

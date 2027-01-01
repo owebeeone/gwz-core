@@ -2,6 +2,9 @@
 //! that runs in a process of its own. Every other method works on this machine alone.
 
 mod admission;
+mod process;
+
+pub use process::{ChildCore, be_the_core};
 
 use gwz_connect::CallContext;
 
@@ -80,7 +83,18 @@ impl RemoteMethod {
             .ok_or_else(unknown)
     }
 
-    fn meta(&self) -> &crate::RequestMeta {
+    /// Whether this request reaches remotes: one for tags may not.
+    pub fn reaches_remotes(&self) -> bool {
+        match self {
+            Self::Tag(request) => {
+                request.remote.is_some()
+                    || matches!(request.op, crate::TagOp::Push | crate::TagOp::Fetch)
+            }
+            _ => true,
+        }
+    }
+
+    pub fn meta(&self) -> &crate::RequestMeta {
         match self {
             Self::CloneWorkspace(request) => &request.meta,
             Self::InitFromSources(request) => &request.meta,
@@ -109,7 +123,7 @@ impl RemoteMethod {
 
     /// The same for a request that came as a message. One that is no request of these
     /// methods is answered with a failure.
-    pub fn run_message(
+    pub(crate) fn run_message(
         name: &str,
         request: &[u8],
         backend: &crate::git::Git2Backend,

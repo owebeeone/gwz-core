@@ -71,6 +71,7 @@ gwz-repo-contract = { path = "crates/repo-contract", version = "0.0.15" }
 gwz-repo-factory = { path = "crates/repo-factory", version = "0.0.15" }
 gwz-repo-inspect = { path = "crates/repo-inspect", version = "0.0.15" }
 gwz-work-detector = { path = "crates/work-detector", version = "0.0.15" }
+gwz-wire = { path = "../gwz-crates/crates/gwz-wire", version = "0.2.0" }
 gwz-workspace-install = { path = "crates/workspace-install", version = "0.0.15" }
 cap-fs-ext = "4"
 cap-std = "4"
