@@ -7,7 +7,6 @@ use gwz_git::native_commit::{self, Answer, Request};
 use gwz_process::Program;
 
 use super::{Git2Backend, GitBackend as _, GitCommitResult, GitTagResult, Recording};
-use crate::git::programs;
 use crate::git::user_config::{Commits, commits};
 use crate::model::{ErrorCode, ModelError, ModelResult};
 
@@ -47,14 +46,11 @@ pub(super) fn check_program(
     };
     let called = called(backend, path);
     let tried = tried(backend, path, name, asked, || {
-        let reason = native_commit::needs_git(&backend.environment, &called, request);
-        Ok(reason.map_or(Answer::Done(()), Answer::NeedsGit))
+        native_commit::ask(&backend.environment, &called, request)
     })?;
     match tried {
-        Tried::NeedsGit(why) if !backend.programs.git_is_there() => {
-            Err(programs::missing(name, &why))
-        }
-        _ => Ok(()),
+        Tried::NeedsGit(why) => backend.programs.git_works(name, &why),
+        Tried::Done(()) => Ok(()),
     }
 }
 
@@ -170,8 +166,8 @@ fn tried<T>(
         let why = "git.commits in ~/.gwz.conf/config is program";
         return Ok(Tried::NeedsGit(why.to_owned()));
     }
-    backend.programs.check(name)?;
-    match work() {
+    let tried = backend.finished(|| backend.programs.check(name).map(|()| work()))?;
+    match tried {
         Ok(Answer::Done(done)) => Ok(Tried::Done(done)),
         Ok(Answer::NeedsGit(reason)) => Ok(Tried::NeedsGit(reason.to_string())),
         Err(error) => {

@@ -4,6 +4,9 @@ use std::path::PathBuf;
 #[cfg(test)]
 use super::*;
 
+/// Runs the work that it is given. See [`Git2Backend::finishing_with`].
+pub(crate) type Finish = std::sync::Arc<dyn Fn(&mut dyn FnMut()) + Send + Sync>;
+
 #[derive(Clone)]
 pub struct Git2Repository {
     pub(crate) filesystem: std::sync::Arc<dyn crate::filesystem::FileSystem>,
@@ -16,6 +19,8 @@ pub struct Git2Repository {
     pub(crate) programs: crate::git::programs::Programs,
     /// See [`Git2Backend::ending_process_with`].
     pub(crate) end_process: Option<std::sync::Arc<dyn Fn() + Send + Sync>>,
+    /// See [`Git2Backend::finishing_with`].
+    pub(crate) finish: Option<Finish>,
     pub(crate) connector: Option<std::sync::Arc<dyn gwz_connect::Connector>>,
     /// What the connector may have open to one host at a time.
     pub(crate) per_host: Option<NonZeroUsize>,
@@ -61,6 +66,7 @@ impl Git2Backend {
             called: crate::git::called_name::CalledName::of_this_process(),
             programs: Default::default(),
             end_process: None,
+            finish: None,
             connector: None,
             per_host: NonZeroUsize::new(crate::operation::DEFAULT_MAX_PER_HOST),
             home: None,
@@ -90,6 +96,28 @@ impl Git2Backend {
             end_process: Some(std::sync::Arc::new(end)),
             ..self
         }
+    }
+
+    /// The same backend, for a program that signals end. It calls `run` with the work of
+    /// each commit or tag that it makes without `git`, which leaves lock files if the process
+    /// ends in it. `run` is to call it once, and to put off the end of the process until it
+    /// returns. The work is short, and waits for nobody.
+    pub fn finishing_with(self, run: impl Fn(&mut dyn FnMut()) + Send + Sync + 'static) -> Self {
+        Self {
+            finish: Some(std::sync::Arc::new(run)),
+            ..self
+        }
+    }
+
+    /// See [`Self::finishing_with`]. A cancel during the work does not end it either.
+    pub(crate) fn finished<T>(&self, work: impl FnOnce() -> T) -> T {
+        let _heard = self.programs.hears_cancel();
+        let Some(finish) = &self.finish else {
+            return work();
+        };
+        let (mut work, mut done) = (Some(work), None);
+        finish(&mut || done = work.take().map(|work| work()));
+        done.expect("what finishes the work has called it")
     }
 
     /// The same backend, with the user's home folder. Without it the path of an SSH

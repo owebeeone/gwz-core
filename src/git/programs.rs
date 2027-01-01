@@ -4,10 +4,11 @@
 use std::error::Error;
 use std::io::ErrorKind;
 use std::process::Output;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use gwz_connect::{CallContext, Cancel, FailureKind};
+use gwz_connect::{CallContext, Cancel, CancelGuard, FailureKind};
 use gwz_process::{ProcessError, Program, Terminal};
 
 use crate::model::{ErrorCode, ModelError, ModelResult};
@@ -28,6 +29,7 @@ const HEARD: Duration = Duration::from_secs(1);
 pub(crate) struct Programs {
     cancel: Cancel,
     terminal: Option<SharedTerminal>,
+    git_worked: Arc<AtomicBool>,
 }
 
 impl Default for Programs {
@@ -40,7 +42,11 @@ impl Default for Programs {
 
 impl Programs {
     pub(crate) fn new(cancel: Cancel, terminal: Option<SharedTerminal>) -> Self {
-        Self { cancel, terminal }
+        Self {
+            cancel,
+            terminal,
+            git_worked: Arc::default(),
+        }
     }
 
     #[cfg(test)]
@@ -73,19 +79,39 @@ impl Programs {
         })
     }
 
-    /// Whether `git` can be started. The search path mostly tells it, without a start; the
-    /// system may look in other places too.
-    pub(crate) fn git_is_there(&self) -> bool {
-        let program = if cfg!(windows) { "git.exe" } else { "git" };
-        let path = std::env::var_os("PATH").unwrap_or_default();
-        if std::env::split_paths(&path).any(|folder| folder.join(program).is_file()) {
-            return true;
+    /// Fails if `git`, which `name` needs for `why`, is not there or does not work. Only a
+    /// start tells it: a Mac without Git has a `git` that says how to get it. An operation
+    /// starts it for this once.
+    pub(crate) fn git_works(&self, name: &str, why: &str) -> ModelResult<()> {
+        if self.git_worked.load(Ordering::Relaxed) {
+            return Ok(());
         }
-        let started = Program::new("git").arg("--version");
-        !matches!(
-            started.run(&self.call(), OUTPUT_LIMIT),
-            Err(ProcessError::NotStarted { source, .. }) if source.kind() == ErrorKind::NotFound
-        )
+        let broken = |said: &str| {
+            let text = format!("{name} needs the program git, which does not work: {why}\n{said}");
+            Err(ModelError::new(ErrorCode::GitCommandFailed, text))
+        };
+        let version = Program::new("git").arg("--version");
+        match version.run(&self.call(), OUTPUT_LIMIT) {
+            Ok(output) if output.status.success() => {
+                self.git_worked.store(true, Ordering::Relaxed);
+                Ok(())
+            }
+            Ok(output) => broken(String::from_utf8_lossy(&output.stderr).trim()),
+            Err(ProcessError::NotStarted { source, .. })
+                if source.kind() == ErrorKind::NotFound =>
+            {
+                Err(missing(name, why))
+            }
+            Err(error) => match self.failed(name, &error) {
+                stopped if stopped.code == ErrorCode::Cancelled => Err(stopped),
+                _ => broken(&reason(&error)),
+            },
+        }
+    }
+
+    /// While this lives, a cancel is not the end of the process: the operation ends itself.
+    pub(crate) fn hears_cancel(&self) -> CancelGuard {
+        self.cancel.on_cancel(|| {})
     }
 
     /// Fails if the operation has been cancelled.
