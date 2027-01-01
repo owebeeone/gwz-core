@@ -185,6 +185,7 @@ pub(super) fn prepare_merge_upstream_checked_with(
     }
     validate_checked_merge_head(&repo, branch, expected)?;
     repo.find_commit(source).map_err(git_error)?;
+    super::besides_submodules::refuse_loss_by_merge(&repo, expected, source)?;
     match classify_merge(&repo, expected, source)? {
         GitMergeAnalysisKind::UpToDate => Ok(GitPreparedMerge::Unchanged),
         GitMergeAnalysisKind::FastForward if mode == GitPreparedMergeMode::AllowFastForward => {

@@ -202,6 +202,7 @@ pub(super) fn validate_prepared_merge_upstream_in_repo(
         ));
     }
     repo.find_commit(source).map_err(git_error)?;
+    super::besides_submodules::refuse_loss_by_merge(repo, expected, source)?;
     let kind = classify_merge(repo, expected, source)?;
     match (kind, prepared) {
         (GitMergeAnalysisKind::UpToDate, GitPreparedMerge::Unchanged) => {}

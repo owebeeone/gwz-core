@@ -364,6 +364,8 @@ fn preflight_member<P: PlanningBackend>(
             "target branch changed during merge preflight",
         ));
     }
+    crate::git::merge_loses_nothing(&path, &before, &analysis.source_commit)
+        .map_err(|error| member_backend_error(error, member))?;
     Ok(MergeParticipantPlan {
         target_id: member.id.clone(),
         target_kind: MergeTargetKind::Member,

@@ -4,7 +4,7 @@
 //! neither work in the way of a merge nor a sign that one went wrong.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use super::{GitBackend, GitFileStatus, GitStatus, git_error};
 use crate::model::{ErrorCode, ModelError, ModelResult};
@@ -62,102 +62,174 @@ pub(crate) fn differs_in_submodule(mode: u32, status: git2::Status) -> bool {
     mode == SUBMODULE && status == git2::Status::WT_MODIFIED
 }
 
-/// What an abort may write, and what it leaves alone in submodules.
-///
-/// libgit2 clears the folder of a submodule whose commit is in conflict when it is told to
-/// check out everything by force, with all that is in it. So the abort names its paths.
-pub(super) struct AbortPaths {
-    paths: Vec<Vec<u8>>,
-    /// Of submodules that the merge added. Where one is empty, libgit2 does not put a file.
-    added: Vec<PathBuf>,
-}
-
-impl AbortPaths {
-    /// The paths that differ between `before` and `merge_head`, which are all that the merge
-    /// wrote, without the folders of the submodules that `before` has.
-    pub(super) fn of(
-        repo: &git2::Repository,
-        before: &git2::Tree<'_>,
-        merge_head: &git2::Tree<'_>,
-    ) -> ModelResult<Self> {
-        let folder = workdir(repo)?;
-        let had = submodules_of(before)?;
-        let added = submodules_of(merge_head)?.into_keys();
-        let added = added.filter(|path| !had.contains_key(path));
-        let added = added.map(|path| folder.join(path)).collect();
-        let kept: Vec<String> = had
-            .into_keys()
-            .filter(|path| has_entries(&folder.join(path)))
-            .collect();
-        let diff = repo
-            .diff_tree_to_tree(Some(merge_head), Some(before), None)
-            .map_err(git_error)?;
-        let mut paths = BTreeSet::new();
-        for delta in diff.deltas() {
-            for side in [delta.old_file(), delta.new_file()] {
-                paths.extend(side.path_bytes().map(<[u8]>::to_vec));
-            }
-        }
-        paths.retain(|path| !kept.iter().any(|kept| overlap(path, kept.as_bytes())));
-        Ok(Self {
-            paths: paths.into_iter().collect(),
-            added,
-        })
-    }
-
-    /// Before the checkout.
-    pub(super) fn remove_empty_folders(&self) {
-        for folder in &self.added {
+/// Before the forced checkout of an abort. While the commit of a submodule is in conflict,
+/// libgit2 does not see a submodule, and clears its folder with all that is in it. So `index`,
+/// in memory, gets the commits that `before` records. The folder where the merge put files in
+/// place of a submodule is cleared as any other. Where the merge added a submodule that is
+/// not checked out, its empty folder would be in the way of a file.
+pub(super) fn show_submodules(
+    repo: &git2::Repository,
+    index: &mut git2::Index,
+    before: &git2::Tree<'_>,
+    merge_head: &git2::Tree<'_>,
+) -> ModelResult<()> {
+    let folder = workdir(repo)?;
+    let had = submodules_of(before)?;
+    for path in submodules_of(merge_head)?.into_keys() {
+        if !had.contains_key(&path) {
             // Fails if anything is in it, and then the checkout sees to it.
-            let _ = std::fs::remove_dir(folder);
+            let _ = std::fs::remove_dir(folder.join(path));
         }
     }
-
-    /// Limits `checkout` to these paths. Without any there is nothing to check out, which
-    /// libgit2 would take for everything.
-    pub(super) fn limit(&self, checkout: &mut git2::build::CheckoutBuilder<'_>) -> bool {
-        checkout.disable_pathspec_match(true);
-        for path in &self.paths {
-            checkout.path(path.as_slice());
+    let merged: BTreeSet<Vec<u8>> = index.iter().map(|entry| entry.path).collect();
+    for (path, commit) in had {
+        let here = folder.join(&path);
+        let below = format!("{path}/").into_bytes();
+        let mut from_there = merged.range(below.clone()..);
+        let replaced = from_there
+            .next()
+            .is_some_and(|path| path.starts_with(&below));
+        if is_repository(&here) || (has_entries(&here) && !replaced) {
+            index.add(&entry_of(path, commit)).map_err(git_error)?;
         }
-        !self.paths.is_empty()
+    }
+    Ok(())
+}
+
+fn entry_of(path: String, commit: git2::Oid) -> git2::IndexEntry {
+    let never = git2::IndexTime::new(0, 0);
+    git2::IndexEntry {
+        ctime: never,
+        mtime: never,
+        dev: 0,
+        ino: 0,
+        mode: SUBMODULE,
+        uid: 0,
+        gid: 0,
+        file_size: 0,
+        id: commit,
+        flags: 0,
+        flags_extended: 0,
+        path: path.into_bytes(),
     }
 }
 
-/// Whether the merge in progress at `path` can be aborted without a loss in a submodule. For
-/// the time before the first member is rolled back; the abort of each looks again.
-pub(crate) fn abort_loses_nothing(path: &Path, before: &str, merge_head: &str) -> ModelResult<()> {
+/// For the time before the first repository moves; the merge of each looks again.
+pub(crate) fn merge_loses_nothing(path: &Path, before: &str, source: &str) -> ModelResult<()> {
+    with_commits(path, before, source, refuse_loss_by_merge)
+}
+
+/// The same for the abort of a merge in progress, or the way back from a merge's result.
+pub(crate) fn abort_loses_nothing(path: &Path, before: &str, merged: &str) -> ModelResult<()> {
+    with_commits(path, before, merged, refuse_loss_by_abort)
+}
+
+fn with_commits(
+    path: &Path,
+    one: &str,
+    other: &str,
+    check: impl Fn(&git2::Repository, git2::Oid, git2::Oid) -> ModelResult<()>,
+) -> ModelResult<()> {
     let id = |text| git2::Oid::from_str(text).map_err(git_error);
-    // What is no repository here, as in a test without one, cannot be aborted either.
+    // What is no repository here, as in a test without one, cannot be changed either.
     let Ok(repo) = git2::Repository::open(path) else {
         return Ok(());
     };
-    refuse_work_in_added_submodules(&repo, id(before)?, id(merge_head)?)
+    check(&repo, id(one)?, id(other)?)
+}
+
+/// Where `source` removed or replaced a submodule that `before` has, its folder goes with
+/// all that is in it. Fails if that is more than a clone of the recorded commit.
+pub(super) fn refuse_loss_by_merge(
+    repo: &git2::Repository,
+    before: git2::Oid,
+    source: git2::Oid,
+) -> ModelResult<()> {
+    let theirs = tree_of(repo, source)?;
+    let lost = lost_without(repo, &tree_of(repo, before)?, &theirs)?;
+    if lost.is_empty() {
+        return Ok(());
+    }
+    // A submodule that only this side has stays.
+    let mut changed = BTreeSet::new();
+    let bases = match repo.merge_bases(before, source) {
+        Ok(bases) => bases
+            .iter()
+            .map(|id| tree_of(repo, *id).map(Some))
+            .collect(),
+        Err(error) if error.code() == git2::ErrorCode::NotFound => vec![Ok(None)],
+        Err(error) => return Err(git_error(error)),
+    };
+    for base in bases {
+        let diff = repo.diff_tree_to_tree(base?.as_ref(), Some(&theirs), None);
+        for delta in diff.map_err(git_error)?.deltas() {
+            for side in [delta.old_file(), delta.new_file()] {
+                changed.extend(side.path_bytes().map(<[u8]>::to_vec));
+            }
+        }
+    }
+    let goes = |path: &String| changed.iter().any(|one| overlap(one, path.as_bytes()));
+    match lost.into_iter().find(goes) {
+        None => Ok(()),
+        Some(path) => Err(ModelError::new(
+            ErrorCode::DirtyMember,
+            format!(
+                "the merge would delete the folder of the submodule '{path}', which has work or a repository of its own; save it, leave the folder empty, and merge again"
+            ),
+        )),
+    }
 }
 
 /// An abort removes the submodules that the merge added. Fails if one has anything that
 /// would be lost with its folder.
-pub(super) fn refuse_work_in_added_submodules(
+pub(super) fn refuse_loss_by_abort(
     repo: &git2::Repository,
     before: git2::Oid,
-    merge_head: git2::Oid,
+    merged: git2::Oid,
 ) -> ModelResult<()> {
-    let tree = |id| repo.find_commit(id).and_then(|commit| commit.tree());
-    let had = submodules_of(&tree(before).map_err(git_error)?)?;
+    let before = tree_of(repo, before)?;
     let folder = workdir(repo)?;
-    for (path, commit) in submodules_of(&tree(merge_head).map_err(git_error)?)? {
-        let here = folder.join(&path);
-        if had.contains_key(&path) || !has_entries(&here) || is_as_cloned(&here, commit) {
-            continue;
-        }
-        return Err(ModelError::new(
+    let lost = lost_without(repo, &tree_of(repo, merged)?, &before)?;
+    // The files of this side, if it has a folder there and no submodule is checked out.
+    let own = |path: &&String| {
+        let entry = before.get_path(Path::new(path.as_str()));
+        entry.is_ok_and(|entry| entry.kind() == Some(git2::ObjectType::Tree))
+            && !is_repository(&folder.join(path.as_str()))
+    };
+    match lost.iter().find(|path| !own(path)) {
+        None => Ok(()),
+        Some(path) => Err(ModelError::new(
             ErrorCode::MergeValidationFailed,
             format!(
                 "the merge added the submodule '{path}', and its folder has work that an abort would delete; save the work, leave the folder empty, and abort again"
             ),
-        ));
+        )),
     }
-    Ok(())
+}
+
+/// The submodules that `from` has and `to` does not, and whose folders have more than what
+/// a clone brings back.
+fn lost_without(
+    repo: &git2::Repository,
+    from: &git2::Tree<'_>,
+    to: &git2::Tree<'_>,
+) -> ModelResult<Vec<String>> {
+    let folder = workdir(repo)?;
+    let stay = submodules_of(to)?;
+    let lost = submodules_of(from)?.into_iter().filter(|(path, commit)| {
+        let here = folder.join(path);
+        !stay.contains_key(path) && has_entries(&here) && !is_as_cloned(&here, *commit)
+    });
+    Ok(lost.map(|(path, _)| path).collect())
+}
+
+fn tree_of(repo: &git2::Repository, commit: git2::Oid) -> ModelResult<git2::Tree<'_>> {
+    let commit = repo.find_commit(commit).map_err(git_error)?;
+    commit.tree().map_err(git_error)
+}
+
+fn is_repository(folder: &Path) -> bool {
+    std::fs::symlink_metadata(folder.join(".git")).is_ok()
 }
 
 /// Whether the submodule at `here` has exactly the files of `commit`, and its repository is

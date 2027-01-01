@@ -82,6 +82,8 @@ pub(in crate::workspace_ops::merge) fn preflight_root<P: PlanningBackend>(
             "target branch changed during merge preflight",
         ));
     }
+    crate::git::merge_loses_nothing(root, &before, &analysis.source_commit)
+        .map_err(root_backend_error)?;
     Ok(MergeParticipantPlan {
         target_id: "@root".to_owned(),
         target_kind: MergeTargetKind::Root,

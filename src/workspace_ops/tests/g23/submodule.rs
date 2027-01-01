@@ -260,12 +260,9 @@ fn with_an_added_submodule(name: &str) -> (Place, crate::MergeResponse, PathBuf)
         .unwrap();
     let commit = git2::Oid::from_str(&commit).unwrap();
     tree.insert("new", commit, 0o160_000).unwrap();
-    let tree = repository.find_tree(tree.write().unwrap()).unwrap();
-    let who = git2::Signature::now("t", "t@example.invalid").unwrap();
-    let branch = Some("refs/heads/feature/source");
-    repository
-        .commit(branch, &who, &who, "adds new", &tree, &[&source])
-        .unwrap();
+    let blob = repository.blob(b"odd").unwrap();
+    tree.insert("#odd# ", blob, 0o100_644).unwrap();
+    commit_on_source(&repository, tree.write().unwrap());
     fs::write(place.app.join("README.md"), "ours\n").unwrap();
     place
         .backend
@@ -297,6 +294,8 @@ fn an_abort_does_not_delete_work_in_a_submodule_that_the_merge_added() {
     fs::create_dir(&new).unwrap();
     assert_eq!(abort().unwrap().state, crate::MergeOperationState::Aborted);
     assert!(!new.exists());
+    // libgit2 would take this name for a comment in a list of patterns.
+    assert!(!place.app.join("#odd# ").exists());
 }
 
 #[test]
@@ -328,4 +327,77 @@ fn a_submodule_that_this_side_removed_and_the_other_moved_can_be_aborted() {
     let done = place.resume(crate::MergeOp::Abort, &merge);
     assert_eq!(done.state, crate::MergeOperationState::Aborted);
     assert!(!place.sub().exists());
+}
+
+fn commit_on_source(repository: &git2::Repository, tree: git2::Oid) {
+    let name = "refs/heads/feature/source";
+    let parent = repository.find_reference(name).unwrap();
+    let parent = parent.peel_to_commit().unwrap();
+    let tree = repository.find_tree(tree).unwrap();
+    let who = git2::Signature::now("t", "t@example.invalid").unwrap();
+    repository
+        .commit(Some(name), &who, &who, "theirs", &tree, &[&parent])
+        .unwrap();
+}
+
+/// `feature/source` has a folder with a file in place of the submodule.
+fn replaced_on_source(place: &Place) {
+    feature_commit(&place.backend, &place.app, "other", "theirs\n");
+    let repository = git2::Repository::open(&place.app).unwrap();
+    let source = repository
+        .find_reference("refs/heads/feature/source")
+        .unwrap();
+    let mut folder = repository.treebuilder(None).unwrap();
+    let blob = repository.blob(b"theirs").unwrap();
+    folder.insert("f", blob, 0o100_644).unwrap();
+    let folder = folder.write().unwrap();
+    let mut tree = repository
+        .treebuilder(Some(&source.peel_to_tree().unwrap()))
+        .unwrap();
+    tree.insert("sub", folder, 0o040_000).unwrap();
+    commit_on_source(&repository, tree.write().unwrap());
+}
+
+#[test]
+fn a_merge_does_not_delete_work_in_a_submodule_that_the_other_side_replaced() {
+    let place = Place::new("merge-submodule-replaced");
+    replaced_on_source(&place);
+    fs::write(place.sub().join("f"), "work").unwrap();
+    let before = place.backend.head(&place.app).unwrap();
+    let mut start = request(false);
+    start.meta.selection = Some(crate::Selection {
+        targets: vec!["app".to_owned()],
+        ..Default::default()
+    });
+    let refused = handle_merge(&place.backend, place.temp.path(), start, "op_merge");
+    let error = refused.unwrap_err();
+    assert_eq!(error.code, ErrorCode::DirtyMember, "{error:?}");
+    assert!(error.message.contains("submodule 'sub'"), "{error:?}");
+    assert_eq!(place.checked_out(), "work");
+    assert!(place.sub().join(".git").exists());
+    assert_eq!(place.backend.head(&place.app).unwrap(), before);
+
+    fs::rename(place.sub(), place.temp.path().join("saved")).unwrap();
+    fs::create_dir(place.sub()).unwrap();
+    let merge = place.merge(&["app"], "op_again");
+    assert_eq!(merge.state, crate::MergeOperationState::Completed);
+    assert_eq!(place.checked_out(), "theirs");
+}
+
+#[test]
+fn work_in_a_submodule_that_the_other_side_never_had_is_in_nobodys_way() {
+    let place = Place::new("merge-submodule-of-this-side");
+    feature_commit(&place.backend, &place.app, "other", "theirs\n");
+    let mine = place.app.join("mine");
+    git2::Repository::init(&mine).unwrap();
+    commit_file(&mine, "f", "mine", "mine", &[]).unwrap();
+    let repository = git2::Repository::open(&place.app).unwrap();
+    let mut index = repository.index().unwrap();
+    index.add_path(Path::new("mine")).unwrap();
+    index.write().unwrap();
+    place.backend.commit(&place.app, "mine", false).unwrap();
+    fs::write(mine.join("f"), "work").unwrap();
+    let merge = place.merge(&["app"], "op_merge");
+    assert_eq!(merge.state, crate::MergeOperationState::Completed);
+    assert_eq!(fs::read(mine.join("f")).unwrap(), b"work");
 }

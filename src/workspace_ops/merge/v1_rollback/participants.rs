@@ -48,8 +48,13 @@ pub(in crate::workspace_ops::merge) fn observe_v1_participant_rollback<B: GitBac
                     "integrated rollback has no recorded result commit",
                 ));
             };
-            clean_checkout(backend, &path, &row.target_branch, result, &exclusions)
-                .map_err(|error| attach(error, member_id, &row.path))?
+            let clean = clean_checkout(backend, &path, &row.target_branch, result, &exclusions)
+                .map_err(|error| attach(error, member_id, &row.path))?;
+            if clean {
+                crate::git::abort_loses_nothing(&path, &row.before_commit, result)
+                    .map_err(|error| attach(error, member_id, &row.path))?;
+            }
+            clean
         }
     };
     Ok(match (before, after) {

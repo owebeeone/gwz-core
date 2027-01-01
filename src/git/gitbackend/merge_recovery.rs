@@ -1,4 +1,4 @@
-use super::besides_submodules::{AbortPaths, SUBMODULE, refuse_work_in_added_submodules};
+use super::besides_submodules::{SUBMODULE, refuse_loss_by_abort, show_submodules};
 use super::merge_support::{
     conflict_paths, merge_signature, merge_signatures, prepared_signature, same_signature,
 };
@@ -160,7 +160,7 @@ pub(super) fn abort_merge(
     transaction.lock_ref(&ref_name).map_err(git_error)?;
     validate_expected_native_merge(&repo, before, merge_head)?;
     validate_abort_index_and_worktree(backend, path, &repo, before, merge_head)?;
-    refuse_work_in_added_submodules(&repo, before, merge_head)?;
+    refuse_loss_by_abort(&repo, before, merge_head)?;
 
     let target = repo.find_commit(before).map_err(git_error)?;
     // Decision 2 (A′) preflight — refuse the recovery-grade checkout before
@@ -170,9 +170,8 @@ pub(super) fn abort_merge(
     // worktree changes to the conflict set, and every such path lies in
     // diff(merge_head → before) — auto-merged and conflicted paths all
     // differ between those two trees — so that delta bounds what the force
-    // restore below can rewrite (its deletions write no bytes). It is also all that the
-    // restore is told to write, without the folders of submodules.
-    let paths = {
+    // restore below can rewrite (its deletions write no bytes).
+    {
         let from = repo
             .find_commit(merge_head)
             .map_err(git_error)?
@@ -180,22 +179,22 @@ pub(super) fn abort_merge(
             .map_err(git_error)?;
         let to = target.tree().map_err(git_error)?;
         refuse_foreign_filtered_rewrites(&repo, &from, &to)?;
-        AbortPaths::of(&repo, &to, &from)?
-    };
+        let mut index = repo.index().map_err(git_error)?;
+        show_submodules(&repo, &mut index, &to, &from)?;
+    }
     let mut checkout = git2::build::CheckoutBuilder::new();
     checkout
         .force()
         .remove_untracked(false)
         .remove_ignored(false)
+        // The index as it is in memory, see show_submodules.
+        .refresh(false)
         // Recovery-grade checkout: the restored worktree must be blob-exact
         // (raw ODB bytes, no CRLF/smudge filters) so raw-byte recovery
         // verification classifies the exact before state.
         .disable_filters(true);
-    paths.remove_empty_folders();
-    if paths.limit(&mut checkout) {
-        repo.checkout_tree(target.as_object(), Some(&mut checkout))
-            .map_err(git_error)?;
-    }
+    repo.checkout_tree(target.as_object(), Some(&mut checkout))
+        .map_err(git_error)?;
     let target_tree = target.tree().map_err(git_error)?;
     let mut index = repo.index().map_err(git_error)?;
     index.read_tree(&target_tree).map_err(git_error)?;
@@ -242,6 +241,7 @@ pub(super) fn set_branch_target_checked(
         ));
     }
 
+    refuse_loss_by_abort(&repo, target, current)?;
     let target_object = repo.find_object(target, None).map_err(git_error)?;
     // Decision 2 (A′) preflight — refuse the recovery-grade checkout before
     // ANY mutation (worktree rewrite and `transaction.set_target` alike) when
