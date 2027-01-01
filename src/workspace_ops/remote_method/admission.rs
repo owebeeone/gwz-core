@@ -142,7 +142,7 @@ impl RemoteMethod {
                 })
                 .map_err(git_error)?;
             named.extend(known.keys().cloned());
-            let networks = networks(&config).map_err(git_error)?;
+            let networks = networks(&config, backend.home.as_deref()).map_err(git_error)?;
             names.extend(backend.identities.remote_names().cloned());
             let with_settings = networks.iter().flat_map(Network::remotes);
             names.extend(with_settings.map(str::to_owned));
@@ -207,27 +207,9 @@ impl RemoteMethod {
 }
 
 /// Of the user's own files: see [`New::networks`].
-fn networks(config: &git2::Config) -> Result<Vec<Network>, git2::Error> {
+fn networks(config: &git2::Config, home: Option<&Path>) -> Result<Vec<Network>, git2::Error> {
     let mut networks = vec![Network::read(config)?];
-    let mut names = Vec::new();
-    config
-        .entries(Some("^includeif\\..*\\.path$"))?
-        .for_each(|entry| names.extend(entry.name().map(str::to_owned).ok()))?;
-    let files = [
-        git2::Config::find_global(),
-        git2::Config::find_xdg(),
-        git2::Config::find_system(),
-    ];
-    for name in names {
-        let included = config.get_path(&name)?;
-        // Relative to the file that includes it, which the library does not name.
-        let places = files.iter().flatten();
-        let Some(included) = places
-            .map(|file| file.with_file_name(&included))
-            .find(|included| included.is_file())
-        else {
-            continue;
-        };
+    for included in included_for_some(home) {
         let mut config = git2::Config::open_default()?;
         // One with a mistake matters only where it is included, and the core says so.
         let added = config.add_file(&included, git2::ConfigLevel::App, true);
@@ -238,28 +220,73 @@ fn networks(config: &git2::Config) -> Result<Vec<Network>, git2::Error> {
     Ok(networks)
 }
 
-/// Of what the client found for an address, that which the core means. What the core says
-/// only tells several apart.
-fn meant(found: &[Found], theirs: &Choice) -> Result<Choice, Failure> {
+/// The files that the user's own ones include only for some repositories. What is missed
+/// here is refused later, not overlooked: see [`meant`].
+fn included_for_some(home: Option<&Path>) -> Vec<PathBuf> {
+    /// More than anybody has.
+    const MOST: usize = 100;
+    let own = [
+        git2::Config::find_system(),
+        git2::Config::find_xdg(),
+        git2::Config::find_global(),
+    ];
+    let mut files: Vec<(PathBuf, bool)> = own.into_iter().flatten().map(|f| (f, false)).collect();
+    let mut next = 0;
+    while let Some((file, for_some)) = files.get(next).cloned() {
+        next += 1;
+        let mut add = |name: &str, path: &str| {
+            let path = match (path.strip_prefix("~/"), home) {
+                (Some(rest), Some(home)) => home.join(rest),
+                _ => file.with_file_name(path),
+            };
+            let known = files.iter().any(|(known, _)| *known == path);
+            if !known && files.len() < MOST && path.is_file() {
+                files.push((path, for_some || name.starts_with("includeif.")));
+            }
+        };
+        // Each file by itself, for a path in it is relative to it.
+        let _ = git2::Config::open(&file).and_then(|config| {
+            let paths = config.entries(Some("^include(if\\..*)?\\.path$"))?;
+            paths.for_each(|entry| {
+                if let (Ok(name), Ok(path)) = (entry.name(), entry.value()) {
+                    add(name, path);
+                }
+            })
+        });
+    }
+    let for_some = files.into_iter().filter(|(_, for_some)| *for_some);
+    for_some.map(|(file, _)| file).collect()
+}
+
+/// Of what the client found for an address, that which the core means.
+///
+/// What the core says only tells several apart. For a repository that is `here` a single
+/// finding stands whatever the core says, for the client has read all that counts. For a new
+/// one the client may have missed something, and then it goes nowhere without it.
+fn meant(found: &[Found], theirs: &Choice, here: bool) -> Result<Choice, Failure> {
     let usable = || found.iter().filter_map(|found| found.as_ref().ok());
     let choice = match found {
-        [one, rest @ ..] if rest.iter().all(|other| other == one) => one.clone(),
+        [one, rest @ ..] if here && rest.iter().all(|other| other == one) => one.clone(),
         // Each part for itself: several of the user's files can each have added one.
         _ if usable().any(|ours| ours.identity == theirs.identity)
             && usable().any(|ours| ours.proxy == theirs.proxy)
-            && usable().any(|ours| ours.redirects == theirs.redirects)
-            && usable().any(|ours| ours.per_host == theirs.per_host) =>
+            && usable().any(|ours| ours.redirects == theirs.redirects) =>
         {
-            Ok(theirs.clone())
+            Ok(Choice {
+                per_host: usable().next().and_then(|ours| ours.per_host),
+                ..theirs.clone()
+            })
         }
         _ => {
             let problem = found.iter().find(|found| found.is_err()).cloned();
-            problem.ok_or_else(|| {
-                refused(
-                    "the core asked for a key, a proxy or redirects that the settings do not \
-                     have for this address",
+            problem.unwrap_or_else(|| {
+                Err(
+                    "the core of gwz uses a key, a proxy or a rule for redirects that the gwz you \
+                     started does not find in your settings for this address; if it is right, run \
+                     this command with core.process = inside"
+                        .to_owned(),
                 )
-            })?
+            })
         }
     };
     choice.map_err(|text| Failure::new(FailureKind::BadSetting, text))
@@ -334,19 +361,18 @@ impl Admission {
         // Two remotes may have one address, and different identities.
         let known = self.known.get(url).into_iter().chain(listed).flatten();
         let mut found: Vec<Found> = known.cloned().collect();
-        match &self.new {
-            Some(new) if !found.is_empty() => found.extend(new.choices(url)),
-            Some(new) => {
-                new.admits(address)?;
-                found = new.choices(url);
-            }
-            None => {}
+        // What a remote has in its own repository also counts for a new one at the same
+        // address. Else the core could choose to go without it.
+        let here = !found.is_empty();
+        if let Some(new) = self.new.as_ref().filter(|_| !here) {
+            new.admits(address)?;
+            found = new.choices(url);
         }
         if found.is_empty() {
             let text = "the core asked for an address that no remote of this workspace has";
             return Err(refused(text));
         }
-        meant(&found, theirs)
+        meant(&found, theirs, here)
     }
 }
 

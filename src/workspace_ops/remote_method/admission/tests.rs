@@ -248,7 +248,7 @@ fn the_client_goes_by_its_own_reading_of_the_settings() {
 
     // One remote with this address has a key, and the other has none.
     let told = fixture.ask(connector, ROOT, READ, &theirs);
-    assert!(told.contains("the settings do not have"), "{told}");
+    assert!(told.contains("does not find in your settings"), "{told}");
     let named = Choice {
         identity: Some(std::path::absolute(&key).unwrap()),
         proxy: None,
@@ -470,5 +470,92 @@ fn a_new_repository_gets_what_is_for_the_name_of_its_remote() {
         ..Choice::default()
     };
     let told = fixture.ask(&*connector, new, READ, &theirs);
-    assert!(told.contains("the settings do not have"), "{told}");
+    assert!(told.contains("does not find in your settings"), "{told}");
+}
+
+/// Also in a command that clones: the core cannot have the settings for a new repository
+/// used for one that is here.
+#[test]
+fn a_remote_keeps_what_its_own_repository_says() {
+    let (key, missing) = ("key", "missing");
+    for (row, name, value) in [
+        (0, "remote.origin.gwzSshIdentity", key),
+        (1, "remote.origin.gwzSshIdentity", missing),
+        (2, "http.proxy", "http://proxy.example:1"),
+        (3, "http.followRedirects", "false"),
+    ] {
+        let fixture = Fixture::new("admission-own");
+        std::fs::write(fixture.temp.path().join(key), "").unwrap();
+        let (url, value) = match row {
+            0 | 1 => (ROOT, fixture.temp.path().join(value)),
+            _ => (MEMBER, PathBuf::from(value)),
+        };
+        let folder = match row {
+            0 | 1 => fixture.root(),
+            _ => fixture.root().join("one"),
+        };
+        let config = git2::Repository::open(folder).unwrap().config();
+        let value = value.to_str().unwrap();
+        config.unwrap().set_str(name, value).unwrap();
+        let meta = || meta(&fixture.root());
+        for method in [
+            RemoteMethod::Fetch(crate::FetchRequest { meta: meta() }),
+            RemoteMethod::PullHead(crate::PullHeadRequest { meta: meta() }),
+            RemoteMethod::Materialize(crate::MaterializeRequest {
+                meta: meta(),
+                ..Default::default()
+            }),
+        ] {
+            let connector = &*fixture.admitted(&method, CloneHosts::Any);
+            let theirs = Choice {
+                per_host: crate::operation::resolve_per_host(None).try_into().ok(),
+                ..Choice::default()
+            };
+            let told = fixture.ask(connector, url, READ, &theirs);
+            if row == 1 {
+                assert_ne!(told, OPENED);
+                assert!(fixture.asked.0.lock().unwrap().is_empty());
+                continue;
+            }
+            assert_eq!(told, OPENED, "{row}");
+            let used = fixture.last();
+            assert_eq!(used.identity.is_some(), row == 0, "{row}");
+            assert_eq!(used.proxy != Choice::default().proxy, row == 2, "{row}");
+            assert_eq!(used.redirects == Redirects::Refuse, row == 3, "{row}");
+        }
+    }
+}
+
+/// Also if all that the client found is the same.
+#[test]
+fn what_only_the_core_has_found_for_a_new_repository_is_refused() {
+    let fixture = Fixture::new("admission-only-core");
+    let pull = RemoteMethod::PullHead(crate::PullHeadRequest {
+        meta: meta(&fixture.root()),
+    });
+    let proxy = gwz_connect::Proxy("http://proxy.example:1".to_owned());
+    for hosts in [CloneHosts::SameHost, CloneHosts::Any] {
+        let connector = &*fixture.admitted(&pull, hosts);
+        for theirs in [
+            Choice {
+                identity: Some(fixture.temp.path().join("key")),
+                ..Choice::default()
+            },
+            Choice {
+                proxy: Some(proxy.clone()),
+                ..Choice::default()
+            },
+            Choice {
+                redirects: Redirects::Refuse,
+                ..Choice::default()
+            },
+        ] {
+            let told = fixture.ask(connector, "git@member.example:new.git", READ, &theirs);
+            assert!(told.contains("does not find in your settings"), "{told}");
+            // Of one that is here the client knows better.
+            assert_eq!(fixture.ask(connector, MEMBER, READ, &theirs), OPENED);
+            let used = fixture.last();
+            assert_eq!((used.identity, used.proxy), (None, None));
+        }
+    }
 }
