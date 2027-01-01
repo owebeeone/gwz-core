@@ -31,14 +31,21 @@ pub(crate) struct Programs {
 }
 
 impl Default for Programs {
+    /// Without the terminal. Two that both held one would take it from each other, and
+    /// the loser would see that as a terminal that has gone, and cancel.
     fn default() -> Self {
-        Self::new(Cancel::new(), Some(SharedTerminal::default()))
+        Self::new(Cancel::new(), None)
     }
 }
 
 impl Programs {
     pub(crate) fn new(cancel: Cancel, terminal: Option<SharedTerminal>) -> Self {
         Self { cancel, terminal }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_terminal(&self) -> bool {
+        self.terminal.is_some()
     }
 
     /// Runs a program that never asks. `name` stands for it in an error.

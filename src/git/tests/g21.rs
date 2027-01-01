@@ -23,6 +23,15 @@ fn repository(temp: &TempDir, name: &str) -> std::path::PathBuf {
     repo
 }
 
+/// There is one terminal, and whoever started the program decides who gets it. Two
+/// backends that both took it would cancel each other's `git`.
+#[test]
+fn only_a_backend_that_is_lent_the_terminal_has_it() {
+    assert!(!Programs::default().has_terminal());
+    assert!(!Programs::new(Cancel::new(), None).has_terminal());
+    assert!(Programs::new(Cancel::new(), Some(Default::default())).has_terminal());
+}
+
 /// Also through the copy of the backend that a tag request works with.
 #[test]
 fn a_cancelled_operation_commits_and_tags_nothing_and_says_it_was_cancelled() {
@@ -106,7 +115,7 @@ fn a_program_that_ctrl_c_kept_from_starting_was_cancelled() {
 #[test]
 fn programs_that_may_ask_run_one_at_a_time() {
     let temp = TempDir::new("one-at-a-time");
-    let backend = Git2Backend::new();
+    let backend = Git2Backend::for_operation(Cancel::new(), Some(Default::default()));
     std::thread::scope(|scope| {
         for (name, other) in [("a", "b"), ("b", "a")] {
             let repo = repository(&temp, name);

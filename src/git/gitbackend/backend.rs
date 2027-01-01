@@ -40,7 +40,8 @@ impl PartialEq for Git2Backend {
 impl Eq for Git2Backend {}
 
 impl Git2Backend {
-    /// A backend whose programs nobody cancels.
+    /// A backend whose programs nobody cancels, and which may not ask the user anything:
+    /// a hook or a signer that does fails its command. See [`Self::for_operation`].
     pub fn new() -> Self {
         super::transport_support::ensure_server_timeout();
         Self {
