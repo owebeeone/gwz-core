@@ -31,6 +31,7 @@ mod g27;
 mod g28;
 mod g29;
 mod init_rollback;
+mod remote_method;
 
 cfg_if::cfg_if! {
     if #[cfg(unix)] {

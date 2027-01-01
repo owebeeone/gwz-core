@@ -5,93 +5,111 @@ use super::generated;
 impl Eq for generated::MergeRecordRequiredWave {}
 impl Eq for generated::MergeRecordCompatibilityContext {}
 
-impl From<model::ErrorCode> for generated::GwzErrorCode {
-    fn from(value: model::ErrorCode) -> Self {
-        match value {
-            model::ErrorCode::Ok => Self::Ok,
-            model::ErrorCode::InvalidRequest => Self::InvalidRequest,
-            model::ErrorCode::WorkspaceNotFound => Self::WorkspaceNotFound,
-            model::ErrorCode::WorkspaceAlreadyExists => Self::WorkspaceAlreadyExists,
-            model::ErrorCode::NestedWorkspace => Self::NestedWorkspace,
-            model::ErrorCode::ManifestNotFound => Self::ManifestNotFound,
-            model::ErrorCode::ManifestInvalid => Self::ManifestInvalid,
-            model::ErrorCode::SchemaUnsupported => Self::SchemaUnsupported,
-            model::ErrorCode::MemberNotFound => Self::MemberNotFound,
-            model::ErrorCode::MemberInactive => Self::MemberInactive,
-            model::ErrorCode::PathEscape => Self::PathEscape,
-            model::ErrorCode::PathCollision => Self::PathCollision,
-            model::ErrorCode::PathReserved => Self::PathReserved,
-            model::ErrorCode::UnsupportedSourceKind => Self::UnsupportedSourceKind,
-            model::ErrorCode::UnsupportedOperation => Self::UnsupportedOperation,
-            model::ErrorCode::DirtyMember => Self::DirtyMember,
-            model::ErrorCode::DivergedMember => Self::DivergedMember,
-            model::ErrorCode::MissingRemote => Self::MissingRemote,
-            model::ErrorCode::SnapshotNotFound => Self::SnapshotNotFound,
-            model::ErrorCode::LockNotFound => Self::LockNotFound,
-            model::ErrorCode::TagNotFound => Self::TagNotFound,
-            model::ErrorCode::TagInvalid => Self::TagInvalid,
-            model::ErrorCode::RemoteRejected => Self::RemoteRejected,
-            model::ErrorCode::GitCommandFailed => Self::GitCommandFailed,
-            model::ErrorCode::ExternalToolMissing => Self::ExternalToolMissing,
-            model::ErrorCode::OperationNotFound => Self::OperationNotFound,
-            model::ErrorCode::AttributionDenied => Self::AttributionDenied,
-            model::ErrorCode::PermissionDenied => Self::PermissionDenied,
-            model::ErrorCode::IoError => Self::IoError,
-            model::ErrorCode::InternalError => Self::InternalError,
-            model::ErrorCode::BranchDetachedHead => Self::BranchDetachedHead,
-            model::ErrorCode::BranchUnbornHead => Self::BranchUnbornHead,
-            model::ErrorCode::BranchMixed => Self::BranchMixed,
-            model::ErrorCode::StashNotFound => Self::StashNotFound,
-            model::ErrorCode::StashIncomplete => Self::StashIncomplete,
-            model::ErrorCode::StashConflict => Self::StashConflict,
-            model::ErrorCode::SourceIdentityMismatch => Self::SourceIdentityMismatch,
-            model::ErrorCode::DeprecatedOperation => Self::DeprecatedOperation,
-            model::ErrorCode::MergeValidationFailed => Self::MergeValidationFailed,
-            model::ErrorCode::MergeIdMismatch => Self::MergeIdMismatch,
-            model::ErrorCode::MergeDrift => Self::MergeDrift,
-            model::ErrorCode::OpenOperation => Self::OpenOperation,
-            model::ErrorCode::MergeRecoveryRequired => Self::MergeRecoveryRequired,
-            model::ErrorCode::MergePhaseUnsupported => Self::MergePhaseUnsupported,
-            model::ErrorCode::RootMergeNotYetSupported => Self::RootMergeNotYetSupported,
-            model::ErrorCode::MergeRecordUnreadable => Self::MergeRecordUnreadable,
-            model::ErrorCode::UnsupportedRecordVersion => Self::UnsupportedRecordVersion,
-            model::ErrorCode::UnsupportedLegacyMode => Self::UnsupportedLegacyMode,
-            model::ErrorCode::ArchivedRecordUnreadable => Self::ArchivedRecordUnreadable,
-            model::ErrorCode::UnexpectedAcceptanceEvidence => Self::UnexpectedAcceptanceEvidence,
-            model::ErrorCode::AcceptanceInputDrift => Self::AcceptanceInputDrift,
-            model::ErrorCode::CandidateIntegrityMismatch => Self::CandidateIntegrityMismatch,
-            model::ErrorCode::AmbiguousEvidenceCommit => Self::AmbiguousEvidenceCommit,
-            model::ErrorCode::RecordedEvidenceDrift => Self::RecordedEvidenceDrift,
-            model::ErrorCode::PublicationPrefixMismatch => Self::PublicationPrefixMismatch,
-            model::ErrorCode::PublishedCandidateMismatch => Self::PublishedCandidateMismatch,
-            model::ErrorCode::PreservationEvidenceMismatch => Self::PreservationEvidenceMismatch,
-            model::ErrorCode::RollbackEvidenceMismatch => Self::RollbackEvidenceMismatch,
-            model::ErrorCode::UnexpectedPublicationEvidence => Self::UnexpectedPublicationEvidence,
-            model::ErrorCode::TerminalEvidenceMismatch => Self::TerminalEvidenceMismatch,
-            model::ErrorCode::RecoveryEvidenceMismatch => Self::RecoveryEvidenceMismatch,
-            model::ErrorCode::TerminalRollbackMismatch => Self::TerminalRollbackMismatch,
-            model::ErrorCode::UnknownLocal => Self::UnknownLocal,
-            model::ErrorCode::UnsupportedSourceLayout => Self::UnsupportedSourceLayout,
-            model::ErrorCode::CopyFailed => Self::CopyFailed,
-            model::ErrorCode::SourceDrift => Self::SourceDrift,
-            model::ErrorCode::DestinationIncomplete => Self::DestinationIncomplete,
-            model::ErrorCode::PairingMismatch => Self::PairingMismatch,
-            model::ErrorCode::ImportIncomplete => Self::ImportIncomplete,
-            model::ErrorCode::UnwaivedHazard => Self::UnwaivedHazard,
-            model::ErrorCode::UnknownEvidence => Self::UnknownEvidence,
-            model::ErrorCode::DisposalIncomplete => Self::DisposalIncomplete,
-            model::ErrorCode::UrlSchemeUnavailable => Self::UrlSchemeUnavailable,
-            model::ErrorCode::RemoteUnreachable => Self::RemoteUnreachable,
-            model::ErrorCode::RemoteTimedOut => Self::RemoteTimedOut,
-            model::ErrorCode::ConnectionLost => Self::ConnectionLost,
-            model::ErrorCode::SignInRefused => Self::SignInRefused,
-            model::ErrorCode::ServerIdentityRefused => Self::ServerIdentityRefused,
-            model::ErrorCode::RemoteProtocolError => Self::RemoteProtocolError,
-            model::ErrorCode::Cancelled => Self::Cancelled,
-            model::ErrorCode::RemoteBusy => Self::RemoteBusy,
+/// Both lists have the same names: each side names its own, so a code that only one of them
+/// has does not compile.
+macro_rules! same_codes {
+    ($($code:ident),* $(,)?) => {
+        impl From<model::ErrorCode> for generated::GwzErrorCode {
+            fn from(value: model::ErrorCode) -> Self {
+                match value {
+                    $(model::ErrorCode::$code => Self::$code,)*
+                }
+            }
         }
-    }
+
+        impl From<generated::GwzErrorCode> for model::ErrorCode {
+            fn from(value: generated::GwzErrorCode) -> Self {
+                match value {
+                    $(generated::GwzErrorCode::$code => Self::$code,)*
+                }
+            }
+        }
+    };
 }
+
+same_codes!(
+    Ok,
+    InvalidRequest,
+    WorkspaceNotFound,
+    WorkspaceAlreadyExists,
+    NestedWorkspace,
+    ManifestNotFound,
+    ManifestInvalid,
+    SchemaUnsupported,
+    MemberNotFound,
+    MemberInactive,
+    PathEscape,
+    PathCollision,
+    PathReserved,
+    UnsupportedSourceKind,
+    UnsupportedOperation,
+    DirtyMember,
+    DivergedMember,
+    MissingRemote,
+    SnapshotNotFound,
+    LockNotFound,
+    TagNotFound,
+    TagInvalid,
+    RemoteRejected,
+    GitCommandFailed,
+    ExternalToolMissing,
+    OperationNotFound,
+    AttributionDenied,
+    PermissionDenied,
+    IoError,
+    InternalError,
+    BranchDetachedHead,
+    BranchUnbornHead,
+    BranchMixed,
+    StashNotFound,
+    StashIncomplete,
+    StashConflict,
+    SourceIdentityMismatch,
+    DeprecatedOperation,
+    MergeValidationFailed,
+    MergeIdMismatch,
+    MergeDrift,
+    OpenOperation,
+    MergeRecoveryRequired,
+    MergePhaseUnsupported,
+    RootMergeNotYetSupported,
+    MergeRecordUnreadable,
+    UnsupportedRecordVersion,
+    UnsupportedLegacyMode,
+    ArchivedRecordUnreadable,
+    UnexpectedAcceptanceEvidence,
+    AcceptanceInputDrift,
+    CandidateIntegrityMismatch,
+    AmbiguousEvidenceCommit,
+    RecordedEvidenceDrift,
+    PublicationPrefixMismatch,
+    PublishedCandidateMismatch,
+    PreservationEvidenceMismatch,
+    RollbackEvidenceMismatch,
+    UnexpectedPublicationEvidence,
+    TerminalEvidenceMismatch,
+    RecoveryEvidenceMismatch,
+    TerminalRollbackMismatch,
+    UnknownLocal,
+    UnsupportedSourceLayout,
+    CopyFailed,
+    SourceDrift,
+    DestinationIncomplete,
+    PairingMismatch,
+    ImportIncomplete,
+    UnwaivedHazard,
+    UnknownEvidence,
+    DisposalIncomplete,
+    UrlSchemeUnavailable,
+    RemoteUnreachable,
+    RemoteTimedOut,
+    ConnectionLost,
+    SignInRefused,
+    ServerIdentityRefused,
+    RemoteProtocolError,
+    Cancelled,
+    RemoteBusy,
+);
 
 impl From<model::SourceKind> for generated::SourceKind {
     fn from(value: model::SourceKind) -> Self {
@@ -306,6 +324,10 @@ mod tests {
         let code: generated::GwzErrorCode = model::ErrorCode::DivergedMember.into();
         assert_eq!(code, generated::GwzErrorCode::DivergedMember);
         assert_eq!(code.wire(), 16);
+        assert_eq!(
+            model::ErrorCode::from(code),
+            model::ErrorCode::DivergedMember
+        );
     }
 
     #[test]
