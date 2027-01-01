@@ -146,7 +146,7 @@ pub(in crate::workspace_ops::merge) fn preflight_unselected_root<B: GitBackend>(
     }
     Err(root_error(
         ErrorCode::DirtyMember,
-        "gwz.conf has changes that the merge cannot commit; commit them in the workspace root first",
+        "gwz.conf is not as the merge would commit it; commit it in the workspace root first (git status does not show an ignored file, or one that differs only in its line ends)",
     ))
 }
 

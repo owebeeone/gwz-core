@@ -38,7 +38,6 @@ impl Place {
         place.record("sub at one");
         let request = crate::CaptureRequest {
             meta: request_meta(),
-            ..Default::default()
         };
         handle_capture(&place.backend, place.temp.path(), request, "op_capture").unwrap();
         commit_workspace_root(place.temp.path());
@@ -196,6 +195,7 @@ fn a_submodule_that_both_sides_moved_is_a_conflict_to_resolve_or_to_abort() {
         let merge = place.merge(&["app"], "op_merge");
         assert_eq!(merge.state, crate::MergeOperationState::AwaitingResolution);
         assert_eq!(merge.repos[0].conflict_paths, ["sub"]);
+        let head = place.backend.head(&place.sub()).unwrap();
         if op == crate::MergeOp::Resume {
             place.update(&two);
             // As `gwz add` does while a merge is open.
@@ -207,9 +207,15 @@ fn a_submodule_that_both_sides_moved_is_a_conflict_to_resolve_or_to_abort() {
             assert_eq!(done.state, crate::MergeOperationState::Completed);
             assert_eq!(place.recorded(), two);
         } else {
+            // Work in the submodule, and its repository, are not the merge's to touch.
+            fs::write(place.sub().join("f"), "work").unwrap();
+            fs::write(place.sub().join("note"), "mine").unwrap();
             let done = place.resume(op, &merge);
             assert_eq!(done.state, crate::MergeOperationState::Aborted);
             assert_eq!(place.recorded(), three);
+            assert_eq!(place.checked_out(), "work");
+            assert_eq!(fs::read(place.sub().join("note")).unwrap(), b"mine");
+            assert_eq!(place.backend.head(&place.sub()).unwrap(), head);
         }
         assert_eq!(
             place.backend.repository_state(&place.app).unwrap(),
@@ -237,4 +243,89 @@ fn a_change_of_the_recorded_commit_and_other_work_still_count() {
         .unwrap();
     place.backend.stage_paths(&place.app, &["sub"]).unwrap();
     assert!(status().is_dirty && status().staged == 1);
+}
+
+/// `feature/source` changes `README.md` and adds the submodule `new`, `main` changes
+/// `README.md` too, and the merge of both waits. With the folder of `new`.
+fn with_an_added_submodule(name: &str) -> (Place, crate::MergeResponse, PathBuf) {
+    let place = Place::new(name);
+    let commit = place.backend.head(&place.sub()).unwrap().commit.unwrap();
+    let (_, source) = feature_commit(&place.backend, &place.app, "README.md", "theirs\n");
+    let repository = git2::Repository::open(&place.app).unwrap();
+    let source = repository
+        .find_commit(git2::Oid::from_str(&source).unwrap())
+        .unwrap();
+    let mut tree = repository
+        .treebuilder(Some(&source.tree().unwrap()))
+        .unwrap();
+    let commit = git2::Oid::from_str(&commit).unwrap();
+    tree.insert("new", commit, 0o160_000).unwrap();
+    let tree = repository.find_tree(tree.write().unwrap()).unwrap();
+    let who = git2::Signature::now("t", "t@example.invalid").unwrap();
+    let branch = Some("refs/heads/feature/source");
+    repository
+        .commit(branch, &who, &who, "adds new", &tree, &[&source])
+        .unwrap();
+    fs::write(place.app.join("README.md"), "ours\n").unwrap();
+    place
+        .backend
+        .stage_paths(&place.app, &["README.md"])
+        .unwrap();
+    place.backend.commit(&place.app, "ours", false).unwrap();
+    let merge = place.merge(&["app"], "op_merge");
+    assert_eq!(merge.state, crate::MergeOperationState::AwaitingResolution);
+    let new = place.app.join("new");
+    (place, merge, new)
+}
+
+#[test]
+fn an_abort_does_not_delete_work_in_a_submodule_that_the_merge_added() {
+    let (place, merge, new) = with_an_added_submodule("merge-added-submodule-abort");
+    git2::Repository::init(&new).unwrap();
+    commit_file(&new, "f", "work", "work", &[]).unwrap();
+    let abort = || {
+        let request = recovery_request(crate::MergeOp::Abort, merge.merge_id.clone());
+        handle_merge(&place.backend, place.temp.path(), request, "op_abort")
+    };
+    let error = abort().unwrap_err();
+    assert!(
+        error.message.contains("added the submodule 'new'"),
+        "{error:?}"
+    );
+    assert_eq!(fs::read(new.join("f")).unwrap(), b"work");
+    fs::rename(&new, place.temp.path().join("saved")).unwrap();
+    fs::create_dir(&new).unwrap();
+    assert_eq!(abort().unwrap().state, crate::MergeOperationState::Aborted);
+    assert!(!new.exists());
+}
+
+#[test]
+fn work_in_a_submodule_that_the_merge_added_is_not_in_the_way_of_its_end() {
+    let (place, merge, new) = with_an_added_submodule("merge-added-submodule-continue");
+    git2::Repository::init(&new).unwrap();
+    commit_file(&new, "f", "work", "work", &[]).unwrap();
+    fs::write(place.app.join("README.md"), "both\n").unwrap();
+    place
+        .backend
+        .stage_paths_allowing_other_conflicts(&place.app, &["README.md"])
+        .unwrap();
+    let done = place.resume(crate::MergeOp::Resume, &merge);
+    assert_eq!(done.state, crate::MergeOperationState::Completed);
+    assert_eq!(fs::read(new.join("f")).unwrap(), b"work");
+}
+
+#[test]
+fn a_submodule_that_this_side_removed_and_the_other_moved_can_be_aborted() {
+    let place = Place::new("merge-submodule-removed");
+    place.moved_on_source();
+    let mut index = git2::Repository::open(&place.app).unwrap().index().unwrap();
+    index.remove_path(Path::new("sub")).unwrap();
+    index.write().unwrap();
+    fs::rename(place.sub(), place.temp.path().join("parked")).unwrap();
+    place.backend.commit(&place.app, "no sub", false).unwrap();
+    let merge = place.merge(&["app"], "op_merge");
+    assert_eq!(merge.state, crate::MergeOperationState::AwaitingResolution);
+    let done = place.resume(crate::MergeOp::Abort, &merge);
+    assert_eq!(done.state, crate::MergeOperationState::Aborted);
+    assert!(!place.sub().exists());
 }

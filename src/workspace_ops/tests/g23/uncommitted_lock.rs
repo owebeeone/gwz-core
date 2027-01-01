@@ -98,7 +98,11 @@ fn what_the_merge_cannot_commit_is_refused_before_a_member_moves() {
             request.meta.dry_run = dry_run.then_some(true);
             let error = handle_merge(&backend, temp.path(), request, "op_merge").unwrap_err();
             assert_eq!(error.code, ErrorCode::DirtyMember, "{name}: {error:?}");
-            assert!(error.message.contains("commit them in the workspace root"));
+            assert!(
+                error
+                    .message
+                    .contains("commit it in the workspace root first")
+            );
             assert!(no_open_record(temp.path()), "{name}");
             let head = backend.head(&lib).unwrap().commit;
             assert_eq!(head.as_deref(), Some(before.as_str()), "{name}");

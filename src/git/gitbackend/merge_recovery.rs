@@ -1,4 +1,4 @@
-use super::besides_submodules::SUBMODULE;
+use super::besides_submodules::{AbortPaths, SUBMODULE, refuse_work_in_added_submodules};
 use super::merge_support::{
     conflict_paths, merge_signature, merge_signatures, prepared_signature, same_signature,
 };
@@ -103,20 +103,26 @@ pub(super) fn merge_conflict_snapshot(
             ));
         }
         let absolute = path.join(relative_path);
-        let metadata = std::fs::symlink_metadata(&absolute).map_err(|error| {
-            recovery_dirty(format!(
-                "failed to read original conflict file '{relative}': {error}"
-            ))
-        })?;
-        // A submodule has no file with both sides. The merge leaves its folder as it is.
-        let submodule = |entry: git2::IndexEntry| entry.path == raw && entry.mode == SUBMODULE;
-        if metadata.file_type().is_dir() && current.iter().any(submodule) {
+        let metadata = std::fs::symlink_metadata(&absolute);
+        // A submodule has no file with both sides. The merge leaves its folder as it is, which
+        // is not there if this side had removed the submodule.
+        let file = metadata.as_ref().is_ok_and(|data| !data.is_dir());
+        if !file
+            && current
+                .iter()
+                .any(|entry| entry.path == raw && entry.mode == SUBMODULE)
+        {
             files.push(GitConflictFileSnapshot {
                 path: relative.to_owned(),
                 sha256: format!("{:x}", Sha256::digest(b"submodule")),
             });
             continue;
         }
+        let metadata = metadata.map_err(|error| {
+            recovery_dirty(format!(
+                "failed to read original conflict file '{relative}': {error}"
+            ))
+        })?;
         if !metadata.file_type().is_file() {
             return Err(recovery_dirty(format!(
                 "conflict file '{relative}' is not an ordinary file and requires manual recovery"
@@ -154,6 +160,7 @@ pub(super) fn abort_merge(
     transaction.lock_ref(&ref_name).map_err(git_error)?;
     validate_expected_native_merge(&repo, before, merge_head)?;
     validate_abort_index_and_worktree(backend, path, &repo, before, merge_head)?;
+    refuse_work_in_added_submodules(&repo, before, merge_head)?;
 
     let target = repo.find_commit(before).map_err(git_error)?;
     // Decision 2 (A′) preflight — refuse the recovery-grade checkout before
@@ -163,8 +170,9 @@ pub(super) fn abort_merge(
     // worktree changes to the conflict set, and every such path lies in
     // diff(merge_head → before) — auto-merged and conflicted paths all
     // differ between those two trees — so that delta bounds what the force
-    // restore below can rewrite (its deletions write no bytes).
-    {
+    // restore below can rewrite (its deletions write no bytes). It is also all that the
+    // restore is told to write, without the folders of submodules.
+    let paths = {
         let from = repo
             .find_commit(merge_head)
             .map_err(git_error)?
@@ -172,7 +180,8 @@ pub(super) fn abort_merge(
             .map_err(git_error)?;
         let to = target.tree().map_err(git_error)?;
         refuse_foreign_filtered_rewrites(&repo, &from, &to)?;
-    }
+        AbortPaths::of(&repo, &to, &from)?
+    };
     let mut checkout = git2::build::CheckoutBuilder::new();
     checkout
         .force()
@@ -182,8 +191,11 @@ pub(super) fn abort_merge(
         // (raw ODB bytes, no CRLF/smudge filters) so raw-byte recovery
         // verification classifies the exact before state.
         .disable_filters(true);
-    repo.checkout_tree(target.as_object(), Some(&mut checkout))
-        .map_err(git_error)?;
+    paths.remove_empty_folders();
+    if paths.limit(&mut checkout) {
+        repo.checkout_tree(target.as_object(), Some(&mut checkout))
+            .map_err(git_error)?;
+    }
     let target_tree = target.tree().map_err(git_error)?;
     let mut index = repo.index().map_err(git_error)?;
     index.read_tree(&target_tree).map_err(git_error)?;

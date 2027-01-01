@@ -42,7 +42,9 @@ mod types;
 
 pub use authority_backend::MergeAuthorityBackend;
 pub use backend::*;
-pub(crate) use besides_submodules::{differs_in_submodule, status_besides_submodules};
+pub(crate) use besides_submodules::{
+    abort_loses_nothing, differs_in_submodule, status_besides_submodules,
+};
 pub use contract::*;
 #[cfg(not(test))]
 pub use factory::make_repository;

@@ -222,6 +222,7 @@ fn exact_native_conflict<B: GitBackend>(
             Err(error)
         };
     }
+    crate::git::abort_loses_nothing(path, &row.before_commit, merge_head)?;
     let head = backend.head(path)?;
     let target = backend.read_ref(path, &format!("refs/heads/{}", row.target_branch))?;
     let native = backend.merge_state(path)?;
