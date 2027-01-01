@@ -190,7 +190,7 @@ impl GitBackend for Git2Backend {
     }
     fn ssh_identity_file(&self, start: &Path, value: &str) -> ModelResult<PathBuf> {
         let path = transport_support::identity::resolve_path(start, self.home.as_deref(), value)?;
-        transport_support::identity::validate_file(&path)?;
+        transport_support::identity::validate_file(&path, self.key_reader)?;
         Ok(path)
     }
     fn remote_identity(&self, path: &Path, remote: &str) -> ModelResult<Option<String>> {
@@ -210,7 +210,7 @@ impl GitBackend for Git2Backend {
         let home = self.home.as_deref();
         let identities =
             transport_support::identity::Selection::from_options(start, home, options)?;
-        identities.validate_files()?;
+        identities.validate_files(self.key_reader)?;
         let policy = meta.policy.as_ref();
         let per_host = policy.and_then(|policy| policy.max_connections_per_host);
         Ok(Some(Self {

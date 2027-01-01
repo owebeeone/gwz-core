@@ -6,6 +6,7 @@ use crate::model::{ErrorCode, ModelError, ModelResult};
 use gwz_connect::Choice;
 use gwz_git_url::{Kind, Platform, Problem};
 use std::collections::BTreeMap;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -91,9 +92,9 @@ impl Selection {
         Ok(())
     }
 
-    pub(crate) fn validate_files(&self) -> ModelResult<()> {
+    pub(crate) fn validate_files(&self, reader: KeyReader) -> ModelResult<()> {
         for path in self.default.iter().chain(self.remotes.values()) {
-            validate_file(path)?;
+            validate_file(path, reader)?;
         }
         Ok(())
     }
@@ -138,13 +139,34 @@ pub(crate) fn resolve_path(start: &Path, home: Option<&Path>, path: &str) -> Mod
     std::path::absolute(path).map_err(|_| invalid("cannot resolve SSH identity path"))
 }
 
-pub(crate) fn validate_file(path: &Path) -> ModelResult<()> {
-    // Validate availability without reading or retaining any private-key bytes.
-    if !std::fs::metadata(path)
-        .map_err(|_| unavailable())?
-        .is_file()
-    {
-        return Err(unavailable());
+/// Which process reads the keys.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) enum KeyReader {
+    #[default]
+    ThisProcess,
+    /// One that may have more rights, and that tells of a key that it cannot read.
+    AnotherProcess,
+}
+
+/// Whether the key at `path` is there and can be read by `reader`, as far as this process
+/// can tell.
+pub(crate) fn validate_file(path: &Path, reader: KeyReader) -> ModelResult<()> {
+    match readable(path) {
+        Ok(true) => Ok(()),
+        Err(error)
+            if reader == KeyReader::AnotherProcess
+                && error.kind() == ErrorKind::PermissionDenied =>
+        {
+            Ok(())
+        }
+        _ => Err(unavailable()),
+    }
+}
+
+/// Whether `path` is a regular file that this process can open. Reads no private-key bytes.
+fn readable(path: &Path) -> std::io::Result<bool> {
+    if !std::fs::metadata(path)?.is_file() {
+        return Ok(false);
     }
     let mut options = std::fs::OpenOptions::new();
     options.read(true);
@@ -153,11 +175,7 @@ pub(crate) fn validate_file(path: &Path) -> ModelResult<()> {
         use std::os::unix::fs::OpenOptionsExt;
         options.custom_flags(libc::O_NONBLOCK);
     }
-    let file = options.open(path).map_err(|_| unavailable())?;
-    if !file.metadata().map_err(|_| unavailable())?.is_file() {
-        return Err(unavailable());
-    }
-    Ok(())
+    Ok(options.open(path)?.metadata()?.is_file())
 }
 
 pub(crate) fn for_remote(
@@ -180,7 +198,7 @@ pub(crate) fn for_remote(
         })?;
         if let Some(identity) = cache.get(&key) {
             if let Some(identity) = identity {
-                validate_file(&identity.path)?;
+                validate_file(&identity.path, backend.key_reader)?;
             }
             return Ok(identity.clone());
         }
@@ -268,7 +286,7 @@ fn resolve_remote(
     };
     let identity = invocation.or_else(|| backend.identities.resolve(remote, configured.as_deref()));
     if let Some(identity) = &identity {
-        validate_file(&identity.path)?;
+        validate_file(&identity.path, backend.key_reader)?;
     }
     Ok(identity)
 }
@@ -324,6 +342,30 @@ fn invalid(message: impl Into<String>) -> ModelError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    cfg_if::cfg_if! {
+        if #[cfg(unix)] {
+            #[test]
+            fn a_key_that_only_another_process_can_read_is_left_to_that_one() {
+                use std::os::unix::fs::PermissionsExt;
+                let temp = tempfile::tempdir().unwrap();
+                let (folder, missing) = (temp.path().join("closed"), temp.path().join("missing"));
+                let key = folder.join("key");
+                std::fs::create_dir(&folder).unwrap();
+                std::fs::write(&key, "fixture").unwrap();
+                std::fs::set_permissions(&folder, PermissionsExt::from_mode(0o000)).unwrap();
+                // Root can read it all the same.
+                let closed = std::fs::metadata(&key).is_err();
+                let here = validate_file(&key, KeyReader::ThisProcess);
+                let there = validate_file(&key, KeyReader::AnotherProcess);
+                std::fs::set_permissions(&folder, PermissionsExt::from_mode(0o700)).unwrap();
+                assert_eq!(here.is_err(), closed);
+                there.unwrap();
+                validate_file(&missing, KeyReader::AnotherProcess).unwrap_err();
+                validate_file(&folder, KeyReader::AnotherProcess).unwrap_err();
+            }
+        }
+    }
 
     #[test]
     fn operation_identity_is_frozen_and_scopes_do_not_share_configured_keys() {

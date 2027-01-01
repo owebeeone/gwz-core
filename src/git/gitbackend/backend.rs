@@ -17,6 +17,7 @@ pub struct Git2Repository {
     pub(crate) per_host: Option<NonZeroUsize>,
     /// What `~/` stands for in the path of an SSH identity.
     pub(crate) home: Option<PathBuf>,
+    pub(crate) key_reader: super::transport_support::identity::KeyReader,
 }
 
 /// Compatibility name for existing callers.
@@ -53,6 +54,7 @@ impl Git2Backend {
             connector: None,
             per_host: NonZeroUsize::new(crate::operation::DEFAULT_MAX_PER_HOST),
             home: None,
+            key_reader: Default::default(),
         }
     }
 
@@ -85,6 +87,15 @@ impl Git2Backend {
     pub fn with_home(self, home: PathBuf) -> Self {
         Self {
             home: Some(home),
+            ..self
+        }
+    }
+
+    /// The same backend, for a `connector` that reads the keys in another process: a key
+    /// that this process has no right to read is left to that one.
+    pub(crate) fn with_keys_of_another_process(self) -> Self {
+        Self {
+            key_reader: super::transport_support::identity::KeyReader::AnotherProcess,
             ..self
         }
     }

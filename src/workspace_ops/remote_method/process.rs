@@ -46,10 +46,12 @@ impl ChildCore<'_> {
     ) -> ModelResult<Vec<u8>> {
         let connector = method.admitted(backend, Arc::clone(&self.connector), self.hosts);
         let (name, request) = method.to_message();
-        let message = vec![
+        let mut message = vec![
             (1, Cbor::Text(operation_id.to_owned())),
             (2, Cbor::Bytes(request)),
         ];
+        let home = backend.home.as_deref().and_then(Path::to_str);
+        message.extend(home.map(|home| (3, Cbor::Text(home.to_owned()))));
         let message = Call {
             method: name.to_owned(),
             request: encode(&Cbor::Map(message)),
@@ -95,37 +97,30 @@ impl EventSink for Events<'_> {
 ///
 /// The programs that the core starts may use `terminal`. What went wrong is for the standard
 /// error; there is nothing to say if the client has ended.
-pub fn be_the_core(
-    version: &str,
-    home: Option<PathBuf>,
-    terminal: Option<SharedTerminal>,
-) -> Result<(), Option<String>> {
+pub fn be_the_core(version: &str, terminal: Option<SharedTerminal>) -> Result<(), Option<String>> {
     let (core, call) = accept(stdin(), stdout(), version).map_err(|failure| {
         (failure.kind() != FailureKind::ConnectionLost).then(|| failure.to_string())
     })?;
     let mut backend = Git2Backend::for_operation(core.cancel().clone(), terminal)
         .ending_process_with(|| std::process::exit(1))
-        .reaching_remotes_through(core.connector());
-    if let Some(home) = home {
-        backend = backend.with_home(home);
-    }
+        .reaching_remotes_through(core.connector())
+        .with_keys_of_another_process();
     let context = CallContext::new(core.cancel().clone(), None);
-    let read = || -> Result<(String, Vec<u8>), DecodeError> {
+    let read = || -> Result<(String, Vec<u8>, Option<String>), DecodeError> {
         let request = try_decode(&call.request)?;
         Ok((
             request.try_get(1)?.try_text()?,
             request.try_get(2)?.try_bytes()?,
+            request.try_get(3).ok().map(Cbor::try_text).transpose()?,
         ))
     };
     let answer = match read() {
-        Ok((operation_id, request)) => RemoteMethod::run_message(
-            &call.method,
-            &request,
-            &backend,
-            &context,
-            &operation_id,
-            &Events(&core),
-        ),
+        Ok((operation_id, request, home)) => {
+            // `~/` in the path of a key means the same for both.
+            backend.home = home.map(PathBuf::from);
+            let (events, method) = (Events(&core), &call.method);
+            RemoteMethod::run_message(method, &request, &backend, &context, &operation_id, &events)
+        }
         Err(error) => written(Err(super::unreadable(&error)), &context),
     };
     core.answer(&answer);
