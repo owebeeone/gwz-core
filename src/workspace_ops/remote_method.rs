@@ -32,6 +32,57 @@ fn unreadable(error: &DecodeError) -> ModelError {
     ModelError::new(ErrorCode::InternalError, text)
 }
 
+/// As deep as a message may be. Those of the protocol are far from it.
+const DEEPEST: usize = 64;
+
+/// Reads a message of the other process. The generated decoder calls itself for each
+/// level, so one that is too deep is refused before.
+fn decoded(message: &[u8]) -> Result<Cbor, DecodeError> {
+    /// The head of an item: its kind, its number, and its length.
+    fn head(message: &[u8]) -> Option<(u8, u64, usize)> {
+        let first = *message.first()?;
+        let more = match first & 31 {
+            small @ 0..24 => return Some((first >> 5, small.into(), 1)),
+            size @ 24..28 => 1 << (size - 24),
+            _ => return None,
+        };
+        let number = message.get(1..=more)?;
+        let number = number
+            .iter()
+            .fold(0, |number, byte| number << 8 | u64::from(*byte));
+        Some((first >> 5, number, 1 + more))
+    }
+    let (mut left, mut open) = (message, vec![1_u64]);
+    while let Some(items) = open.last_mut() {
+        if *items == 0 {
+            open.pop();
+            continue;
+        }
+        *items -= 1;
+        // The decoder says what is wrong with one that cannot be read.
+        let Some((kind, number, length)) = head(left) else {
+            break;
+        };
+        let data = if matches!(kind, 2 | 3) { number } else { 0 };
+        let end = usize::try_from(data)
+            .ok()
+            .and_then(|data| data.checked_add(length));
+        let Some(rest) = end.and_then(|end| left.get(end..)) else {
+            break;
+        };
+        left = rest;
+        match kind {
+            4 => open.push(number),
+            5 => open.push(number.saturating_mul(2)),
+            _ => {}
+        }
+        if open.len() > DEEPEST {
+            return Err(DecodeError::UnsupportedMajor(kind));
+        }
+    }
+    try_decode(message)
+}
+
 impl RemoteMethod {
     /// The name of the method, as the protocol has it, and the request's bytes.
     pub fn to_message(&self) -> (&'static str, Vec<u8>) {
@@ -52,7 +103,7 @@ impl RemoteMethod {
     /// The reverse of [`to_message`](Self::to_message).
     pub fn from_message(name: &str, request: &[u8]) -> ModelResult<Self> {
         let read = || -> Result<Option<Self>, DecodeError> {
-            let request = &try_decode(request)?;
+            let request = &decoded(request)?;
             Ok(Some(match name {
                 "clone_workspace" => {
                     Self::CloneWorkspace(crate::CloneWorkspaceRequest::from_cbor(request)?)
@@ -92,6 +143,20 @@ impl RemoteMethod {
             }
             _ => true,
         }
+    }
+
+    /// Whether this request sends anything to a remote.
+    fn sends(&self) -> bool {
+        let sends = match self {
+            Self::Push(_) => true,
+            Self::Tag(request) => match request.op {
+                crate::TagOp::Push => true,
+                crate::TagOp::Delete => request.remote.is_some(),
+                _ => false,
+            },
+            _ => false,
+        };
+        sends && self.meta().dry_run != Some(true)
     }
 
     pub fn meta(&self) -> &crate::RequestMeta {
@@ -194,7 +259,7 @@ fn written(response: ModelResult<Cbor>, call: &CallContext) -> Vec<u8> {
 /// Whether the call that this is the answer of was cancelled before its end. A Ctrl-C that
 /// went to a program with the terminal cancels it where that program was started.
 pub fn was_cancelled(answer: &[u8]) -> bool {
-    let answer = try_decode(answer);
+    let answer = decoded(answer);
     answer.is_ok_and(|answer| matches!(answer.try_get(4), Ok(Cbor::Bool(true))))
 }
 
@@ -205,7 +270,7 @@ pub fn read_answer<T>(
     response: impl FnOnce(&Cbor) -> Result<T, DecodeError>,
 ) -> ModelResult<T> {
     let read = || -> Result<ModelResult<T>, DecodeError> {
-        let answer = try_decode(answer)?;
+        let answer = decoded(answer)?;
         if let Ok(given) = answer.try_get(1) {
             return response(given).map(Ok);
         }
@@ -224,4 +289,31 @@ pub fn read_answer<T>(
         }))
     };
     read().unwrap_or_else(|error| Err(unreadable(&error)))
+}
+
+cfg_if::cfg_if! {
+    if #[cfg(test)] {
+        mod tests {
+            use super::*;
+
+            #[test]
+            fn a_message_that_is_too_deep_is_refused_and_any_other_is_read() {
+                let nested = |levels: usize| {
+                    let inner = Cbor::Map(vec![(7, Cbor::Bytes(vec![0x81; 300]))]);
+                    encode(&(1..levels).fold(inner, |inner, _| Cbor::Array(vec![inner])))
+                };
+                decoded(&nested(DEEPEST - 1)).unwrap();
+                for deep in [nested(DEEPEST), nested(DEEPEST + 1), vec![0x81; 2_000_000]] {
+                    decoded(&deep).unwrap_err();
+                    assert!(!was_cancelled(&deep));
+                    read_answer(&deep, |_| Ok(())).unwrap_err();
+                }
+                let wide = Cbor::Array(vec![Cbor::Array(vec![Cbor::Int(300)]); 5000]);
+                assert!(decoded(&encode(&wide)).is_ok());
+                for broken in [&[0x9b, 255, 255][..], &[0xbb; 9], &[0xff], &[], &[0x5b; 9]] {
+                    decoded(broken).unwrap_err();
+                }
+            }
+        }
+    }
 }

@@ -79,7 +79,7 @@ impl Fixture {
 
     fn admitted(&self, method: &RemoteMethod, hosts: CloneHosts) -> Arc<dyn Connector> {
         let asked = Arc::clone(&self.asked) as Arc<dyn Connector>;
-        method.admitted(&Git2Backend::new(), asked, hosts)
+        method.admitted(&Git2Backend::new(), asked, hosts).0
     }
 
     /// Whether the client's own connector gets to see what the core asks for.
@@ -203,6 +203,8 @@ fn a_command_that_clones_reads_from_the_hosts_that_it_knows() {
         for address in far {
             let told = fixture.ask(connector, address, READ, &Choice::default());
             assert!(told.contains("core.cloneHosts"), "{address}: {told}");
+            let named = !address.contains("elsewhere");
+            assert_eq!(told.contains("with another port"), named, "{told}");
         }
         let connector = &*fixture.admitted(method, CloneHosts::Any);
         for address in near.iter().chain(&far) {
@@ -244,16 +246,23 @@ fn the_client_goes_by_its_own_reading_of_the_settings() {
     assert_eq!(used.proxy.unwrap().0, "http://ours:1");
     assert_eq!(used.redirects, Redirects::Refuse);
 
-    fixture.ask(connector, ROOT, READ, &theirs);
-    assert_eq!(fixture.last().identity, None);
+    // One remote with this address has a key, and the other has none.
+    let told = fixture.ask(connector, ROOT, READ, &theirs);
+    assert!(told.contains("the settings do not have"), "{told}");
     let named = Choice {
         identity: Some(std::path::absolute(&key).unwrap()),
         proxy: None,
-        per_host: fixture.last().per_host,
+        per_host: used.per_host,
         ..Choice::default()
     };
     fixture.ask(connector, ROOT, READ, &named);
     assert_eq!(fixture.last(), named);
+    let none = Choice {
+        identity: None,
+        ..named
+    };
+    fixture.ask(connector, ROOT, READ, &none);
+    assert_eq!(fixture.last(), none);
 }
 
 #[test]
@@ -267,4 +276,199 @@ fn a_workspace_that_cannot_be_read_admits_nothing() {
     for service in [READ, SEND[0]] {
         assert!(!fixture.passes(connector, ROOT, service));
     }
+}
+
+#[test]
+fn only_a_request_that_sends_may_send() {
+    use crate::TagOp::{Create, Delete, Fetch, List, Push};
+    let fixture = Fixture::new("admission-sends");
+    let tag = |op, remote: Option<&str>, dry_run| {
+        let request = crate::TagRequest {
+            meta: crate::RequestMeta {
+                dry_run: Some(dry_run),
+                ..meta(&fixture.root())
+            },
+            op,
+            remote: remote.map(str::to_owned),
+            ..Default::default()
+        };
+        RemoteMethod::Tag(request)
+    };
+    let push = |dry_run| {
+        let mut meta = meta(&fixture.root());
+        meta.dry_run = dry_run;
+        RemoteMethod::Push(crate::PushRequest {
+            meta,
+            ..Default::default()
+        })
+    };
+    let origin = Some("origin");
+    for (row, method, sends) in [
+        (0, push(None), true),
+        (1, push(Some(true)), false),
+        (2, tag(Push, None, false), true),
+        (3, tag(Push, origin, true), false),
+        (4, tag(Delete, origin, false), true),
+        (5, tag(Delete, origin, true), false),
+        (6, tag(Delete, None, false), false),
+        (7, tag(Create, origin, false), false),
+        (8, tag(List, origin, false), false),
+        (9, tag(Fetch, origin, false), false),
+        (10, tag(Fetch, None, false), false),
+    ] {
+        let connector = &*fixture.admitted(&method, CloneHosts::Any);
+        assert!(fixture.passes(connector, PUSHED, READ), "{row}");
+        for service in SEND {
+            assert_eq!(fixture.passes(connector, PUSHED, service), sends, "{row}");
+        }
+    }
+}
+
+/// The path, the query and the text of a request would all be the core's.
+#[test]
+fn a_new_repository_has_no_query_in_its_address() {
+    let fixture = Fixture::new("admission-query");
+    let (odd, ssh) = (
+        "https://member.example/odd?x=",
+        "git@member.example:what?.git",
+    );
+    let member = git2::Repository::open(fixture.root().join("one")).unwrap();
+    member.remote("odd", odd).unwrap();
+    let meta = || meta(&fixture.root());
+    let methods = [
+        RemoteMethod::PullHead(crate::PullHeadRequest { meta: meta() }),
+        RemoteMethod::Materialize(crate::MaterializeRequest {
+            meta: meta(),
+            ..Default::default()
+        }),
+        RemoteMethod::CloneRepoMember(crate::CloneRepoMemberRequest {
+            meta: meta(),
+            ..Default::default()
+        }),
+    ];
+    // The user may well have named one that looks like this.
+    let typed = "https://member.example/repo?of=mine";
+    let clone = RemoteMethod::CloneWorkspace(crate::CloneWorkspaceRequest {
+        meta: meta(),
+        url: typed.to_owned(),
+        ..Default::default()
+    });
+    let connector = &*fixture.admitted(&clone, CloneHosts::SameHost);
+    assert!(fixture.passes(connector, typed, READ));
+    assert!(!fixture.passes(connector, "https://member.example/repo?of=x", READ));
+    for method in &methods {
+        for hosts in [CloneHosts::SameHost, CloneHosts::Any] {
+            let connector = &*fixture.admitted(method, hosts);
+            for service in [READ, Service::UploadPack] {
+                for address in [
+                    "https://member.example/api/v3/user/keys?x=",
+                    "https://member.example/api#",
+                ] {
+                    assert!(!fixture.passes(connector, address, service), "{address}");
+                }
+                // It is the address of a remote, and no query over SSH.
+                assert!(fixture.passes(connector, odd, service));
+                assert!(fixture.passes(connector, ssh, service));
+            }
+        }
+    }
+}
+
+/// A repository that is published through its workspace needs members that are not here.
+#[test]
+fn what_publishes_the_root_lists_the_members_that_its_commit_names() {
+    let fixture = Fixture::new("admission-publish");
+    let root = git2::Repository::open(fixture.root()).unwrap();
+    let forked = "https://member.example/fork.git";
+    let member = git2::Repository::open(fixture.root().join("one")).unwrap();
+    let person = git2::Signature::now("t", "t@example.invalid").unwrap();
+    let commit = |repo: &git2::Repository| {
+        let mut index = repo.index().unwrap();
+        let all = git2::IndexAddOption::DEFAULT;
+        index.add_all(["gwz.conf"], all, None).unwrap();
+        let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+        repo.commit(Some("HEAD"), &person, &person, "one", &tree, &[])
+            .unwrap()
+    };
+    let pinned = commit(&member);
+    let request = crate::CaptureRequest {
+        meta: meta(&fixture.root()),
+    };
+    crate::workspace_ops::handle_capture(
+        &Git2Backend::new(),
+        &fixture.root(),
+        request,
+        "op_capture",
+    )
+    .unwrap();
+    let published = commit(&root);
+    let object = root.find_object(published, None).unwrap();
+    root.tag_lightweight("v1", &object, false).unwrap();
+    member.remote_set_url("origin", forked).unwrap();
+    member.remote_set_pushurl("origin", None).unwrap();
+    assert!(!pinned.is_zero());
+
+    let push = RemoteMethod::Push(crate::PushRequest {
+        meta: meta(&fixture.root()),
+        ..Default::default()
+    });
+    let tag = |op| {
+        RemoteMethod::Tag(crate::TagRequest {
+            meta: meta(&fixture.root()),
+            op,
+            ..Default::default()
+        })
+    };
+    for method in [&push, &tag(crate::TagOp::Push)] {
+        let connector = &*fixture.admitted(method, CloneHosts::SameHost);
+        assert!(fixture.passes(connector, MEMBER, READ));
+        for service in [Service::UploadPack, SEND[0], SEND[1]] {
+            assert!(!fixture.passes(connector, MEMBER, service));
+            assert!(fixture.passes(connector, forked, service));
+        }
+    }
+    let connector = &*fixture.admitted(&tag(crate::TagOp::Fetch), CloneHosts::SameHost);
+    assert!(!fixture.passes(connector, MEMBER, READ));
+}
+
+/// A key or a proxy can be for remotes of one name, and the new one may be called so.
+#[test]
+fn a_new_repository_gets_what_is_for_the_name_of_its_remote() {
+    let fixture = Fixture::new("admission-names");
+    let key = fixture.temp.path().join("key");
+    std::fs::write(&key, "").unwrap();
+    let mut pull = crate::PullHeadRequest {
+        meta: meta(&fixture.root()),
+    };
+    pull.meta.transport = Some(crate::TransportOptions {
+        remote_identities: vec![crate::RemoteSshIdentity {
+            remote: "upstream".to_owned(),
+            private_key_path: key.to_str().unwrap().to_owned(),
+        }],
+        ..Default::default()
+    });
+    let pull = RemoteMethod::PullHead(pull);
+    let asked = Arc::clone(&fixture.asked) as Arc<dyn Connector>;
+    let (connector, keys) = pull.admitted(&Git2Backend::new(), asked, CloneHosts::SameHost);
+    let key = std::path::absolute(&key).unwrap();
+    assert_eq!(keys, std::slice::from_ref(&key));
+    let new = "git@member.example:new.git";
+    fixture.ask(&*connector, new, READ, &Choice::default());
+    let per_host = crate::operation::resolve_per_host(None).try_into().ok();
+    for identity in [Some(key), None] {
+        let theirs = Choice {
+            identity,
+            per_host,
+            ..Choice::default()
+        };
+        fixture.ask(&*connector, new, READ, &theirs);
+        assert_eq!(fixture.last(), theirs);
+    }
+    let theirs = Choice {
+        identity: Some(fixture.temp.path().join("another")),
+        per_host,
+        ..Choice::default()
+    };
+    let told = fixture.ask(&*connector, new, READ, &theirs);
+    assert!(told.contains("the settings do not have"), "{told}");
 }

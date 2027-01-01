@@ -708,7 +708,7 @@ pub(super) struct PublicationDependency {
 impl PublicationDependency {
     /// The repository whose SSH configuration reads of this dependency use:
     /// none for a member that is not materialized, the only case rule 3 chooses.
-    fn identity_repo(&self) -> Option<&Path> {
+    pub(super) fn identity_repo(&self) -> Option<&Path> {
         (self.read_rule != ReadUrlRule::EffectiveScheme).then_some(self.path.as_path())
     }
 }

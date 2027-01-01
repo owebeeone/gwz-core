@@ -92,9 +92,17 @@ impl Selection {
         Ok(())
     }
 
-    pub(crate) fn validate_files(&self, reader: KeyReader) -> ModelResult<()> {
-        for path in self.default.iter().chain(self.remotes.values()) {
-            validate_file(path, reader)?;
+    pub(crate) fn remote_names(&self) -> impl Iterator<Item = &String> {
+        self.remotes.keys()
+    }
+
+    pub(crate) fn files(&self) -> impl Iterator<Item = &PathBuf> {
+        self.default.iter().chain(self.remotes.values())
+    }
+
+    pub(crate) fn validate_files(&self, of_client: &[PathBuf]) -> ModelResult<()> {
+        for path in self.files() {
+            validate_file(path, of_client)?;
         }
         Ok(())
     }
@@ -139,23 +147,14 @@ pub(crate) fn resolve_path(start: &Path, home: Option<&Path>, path: &str) -> Mod
     std::path::absolute(path).map_err(|_| invalid("cannot resolve SSH identity path"))
 }
 
-/// Which process reads the keys.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(crate) enum KeyReader {
-    #[default]
-    ThisProcess,
-    /// One that may have more rights, and that tells of a key that it cannot read.
-    AnotherProcess,
-}
-
-/// Whether the key at `path` is there and can be read by `reader`, as far as this process
-/// can tell.
-pub(crate) fn validate_file(path: &Path, reader: KeyReader) -> ModelResult<()> {
+/// Whether the key at `path` can be used. One that this process has no right to read can
+/// be, if it is `of_client`: see [`keys_of_client`](super::super::Git2Backend::keys_of_client).
+pub(crate) fn validate_file(path: &Path, of_client: &[PathBuf]) -> ModelResult<()> {
     match readable(path) {
         Ok(true) => Ok(()),
         Err(error)
-            if reader == KeyReader::AnotherProcess
-                && error.kind() == ErrorKind::PermissionDenied =>
+            if error.kind() == ErrorKind::PermissionDenied
+                && of_client.iter().any(|known| known == path) =>
         {
             Ok(())
         }
@@ -198,7 +197,7 @@ pub(crate) fn for_remote(
         })?;
         if let Some(identity) = cache.get(&key) {
             if let Some(identity) = identity {
-                validate_file(&identity.path, backend.key_reader)?;
+                validate_file(&identity.path, &backend.keys_of_client)?;
             }
             return Ok(identity.clone());
         }
@@ -221,6 +220,11 @@ impl Network {
             proxies: ProxySettings::read(config)?,
             redirects: redirects(config)?,
         })
+    }
+
+    /// The remotes that have settings of their own.
+    pub(crate) fn remotes(&self) -> impl Iterator<Item = &str> {
+        self.proxies.remotes()
     }
 
     /// What a connector is told about `url`, the address of `remote` in `repo` or in a
@@ -286,7 +290,7 @@ fn resolve_remote(
     };
     let identity = invocation.or_else(|| backend.identities.resolve(remote, configured.as_deref()));
     if let Some(identity) = &identity {
-        validate_file(&identity.path, backend.key_reader)?;
+        validate_file(&identity.path, &backend.keys_of_client)?;
     }
     Ok(identity)
 }
@@ -346,7 +350,7 @@ mod tests {
     cfg_if::cfg_if! {
         if #[cfg(unix)] {
             #[test]
-            fn a_key_that_only_another_process_can_read_is_left_to_that_one() {
+            fn a_key_that_only_the_client_can_read_is_left_to_it() {
                 use std::os::unix::fs::PermissionsExt;
                 let temp = tempfile::tempdir().unwrap();
                 let (folder, missing) = (temp.path().join("closed"), temp.path().join("missing"));
@@ -356,13 +360,14 @@ mod tests {
                 std::fs::set_permissions(&folder, PermissionsExt::from_mode(0o000)).unwrap();
                 // Root can read it all the same.
                 let closed = std::fs::metadata(&key).is_err();
-                let here = validate_file(&key, KeyReader::ThisProcess);
-                let there = validate_file(&key, KeyReader::AnotherProcess);
+                let here = validate_file(&key, std::slice::from_ref(&missing));
+                let there = validate_file(&key, std::slice::from_ref(&key));
                 std::fs::set_permissions(&folder, PermissionsExt::from_mode(0o700)).unwrap();
                 assert_eq!(here.is_err(), closed);
                 there.unwrap();
-                validate_file(&missing, KeyReader::AnotherProcess).unwrap_err();
-                validate_file(&folder, KeyReader::AnotherProcess).unwrap_err();
+                for path in [missing, folder] {
+                    validate_file(&path, std::slice::from_ref(&path)).unwrap_err();
+                }
             }
         }
     }

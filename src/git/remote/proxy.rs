@@ -31,6 +31,12 @@ impl ProxySettings {
         ))
     }
 
+    /// The remotes that have a proxy of their own.
+    pub(crate) fn remotes(&self) -> impl Iterator<Item = &str> {
+        let names = self.0.iter().map(|(name, _)| name);
+        names.filter_map(|name| name.strip_prefix("remote.")?.strip_suffix(".proxy"))
+    }
+
     /// `remote.<name>.proxy`, else the best `http.<url>.proxy`, else `http.proxy`,
     /// with what names it. An empty one says "no proxy" and is passed on so.
     pub(crate) fn choose(
