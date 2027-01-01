@@ -200,7 +200,7 @@ class BazelPinDriftTest(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
         self.assertIn("bazel pin drift: ok", result.stdout)
-        self.assertIn("6 pin(s) in hub `crates`", result.stdout)
+        self.assertIn("7 pin(s) in hub `crates`", result.stdout)
         self.assertIn("in hub `gwz_core_crates` compared", result.stdout)
         for name in ("clap", "console", "ctrlc", "rustix", "serde_json", "signal-hook"):
             self.assertIn(f"{name} =", result.stdout)
