@@ -30,7 +30,10 @@ struct Admission {
 
 struct New {
     backend: Git2Backend,
-    network: Network,
+    /// What the user's own files say: first without what they include only for some
+    /// repositories, then with each file that they include so. Where the new repository will
+    /// be, only the core knows.
+    networks: Vec<Network>,
     /// Addresses whose hosts may have further repositories. `None` stands for any host.
     near: Option<Vec<Address>>,
 }
@@ -107,7 +110,7 @@ impl RemoteMethod {
             let near = named.iter().map(|url| parse(url, Platform::native()));
             Ok(New {
                 backend: backend.clone(),
-                network: Network::read(&config).map_err(git_error)?,
+                networks: networks(&config).map_err(git_error)?,
                 near: (hosts == CloneHosts::SameHost).then(|| near.collect()),
             })
         });
@@ -119,6 +122,46 @@ impl RemoteMethod {
             unread: None,
         })
     }
+}
+
+/// Of the user's own files: see [`New::networks`].
+fn networks(config: &git2::Config) -> Result<Vec<Network>, git2::Error> {
+    let mut networks = vec![Network::read(config)?];
+    let mut names = Vec::new();
+    config
+        .entries(Some("^includeif\\..*\\.path$"))?
+        .for_each(|entry| names.extend(entry.name().map(str::to_owned).ok()))?;
+    let files = [
+        git2::Config::find_global(),
+        git2::Config::find_xdg(),
+        git2::Config::find_system(),
+    ];
+    for name in names {
+        let included = config.get_path(&name)?;
+        // Relative to the file that includes it, which the library does not name.
+        for file in files.iter().flatten() {
+            let included = file.with_file_name(&included);
+            if included.is_file() {
+                let mut config = git2::Config::open_default()?;
+                config.add_file(&included, git2::ConfigLevel::App, true)?;
+                networks.push(Network::read(&config)?);
+                break;
+            }
+        }
+    }
+    Ok(networks)
+}
+
+/// Of what the client found for an address, that which the core has too, or else the first.
+fn either(
+    found: impl IntoIterator<Item = Result<Choice, String>>,
+    theirs: &Choice,
+) -> Result<Choice, Failure> {
+    let mut found = found.into_iter().peekable();
+    let first = found.peek().cloned();
+    let same = found.find(|ours| ours.as_ref().is_ok_and(|ours| ours == theirs));
+    let chosen = same.or(first).unwrap_or_else(|| Ok(Choice::default()));
+    chosen.map_err(|text| Failure::new(FailureKind::BadSetting, text))
 }
 
 type Known = HashMap<String, Vec<Result<Choice, String>>>;
@@ -164,11 +207,7 @@ impl Admission {
     fn choice(&self, address: &Address, theirs: &Choice) -> Result<Choice, Failure> {
         if let Some(known) = self.known.get(address.text()) {
             // Two remotes may have one address, and different identities.
-            let same =
-                |ours: &&Result<Choice, String>| ours.as_ref().is_ok_and(|one| one == theirs);
-            let found = known.iter().find(same).or(known.first());
-            let found = found.cloned().unwrap_or_else(|| Ok(Choice::default()));
-            return found.map_err(|text| Failure::new(FailureKind::BadSetting, text));
+            return either(known.iter().cloned(), theirs);
         }
         let Some(new) = &self.new else {
             let text = "the core asked for an address that no remote of this workspace has";
@@ -184,10 +223,11 @@ impl Admission {
             );
             return Err(refused(&text));
         }
-        let choice = new
-            .network
-            .choice(&new.backend, None, "origin", address.text());
-        choice.map_err(|text| Failure::new(FailureKind::BadSetting, text))
+        let choice = |network: &Network| {
+            let (backend, url) = (&new.backend, address.text());
+            network.choice(backend, None, "origin", url)
+        };
+        either(new.networks.iter().map(choice), theirs)
     }
 }
 
