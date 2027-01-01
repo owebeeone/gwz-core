@@ -147,6 +147,8 @@ fn a_process_of_its_own_for_the_core_is_a_setting_of_the_same_file() {
     let usual = (CoreProcess::Inside, CloneHosts::SameHost);
     let (empty, file) = home(None);
     assert_eq!(core_process(Some(empty.path())).unwrap(), usual);
+    assert!(!file.exists(), "only what reaches a server writes it");
+    sign_in_rules(Some(empty.path())).unwrap();
     let written = fs::read_to_string(&file).unwrap();
     assert!(written.contains("\tprocess = inside\n"), "{written}");
     assert!(written.contains("\tcloneHosts = sameHost\n"), "{written}");

@@ -38,6 +38,9 @@ pub enum CloneHosts {
 /// one that this user may not look into, the same holds without a file.
 pub fn sign_in_rules(home: Option<&Path>) -> Result<SignInRules, Failure> {
     let usual = SignInRules::default();
+    if let Some(home) = absolute(home) {
+        write_if_missing(home, &text(usual));
+    }
     Ok(SignInRules {
         refused_session: setting(
             home,
@@ -49,13 +52,31 @@ pub fn sign_in_rules(home: Option<&Path>) -> Result<SignInRules, Failure> {
     })
 }
 
-/// What the user has settled about a core in a process of its own, in the same file.
+/// What the user has settled about a core in a process of its own, in the same file, which
+/// this does not write.
 pub fn core_process(home: Option<&Path>) -> Result<(CoreProcess, CloneHosts), Failure> {
     let (process, hosts) = Default::default();
     Ok((
         setting(home, PROCESS, process, &PROCESSES)?,
         setting(home, CLONE_HOSTS, hosts, &HOSTS)?,
     ))
+}
+
+/// A home that is not absolute would be a folder of whatever workspace this runs in.
+fn absolute(home: Option<&Path>) -> Option<&Path> {
+    home.filter(|home| home.is_absolute())
+}
+
+fn write_if_missing(home: &Path, text: &str) {
+    let folder = home.join(".gwz.conf");
+    let file = folder.join("config");
+    let there = fs::symlink_metadata(&file);
+    if there.is_err_and(|error| error.kind() == ErrorKind::NotFound) {
+        // Another gwz may write the same at the same time; the file that is there stays.
+        let _ = fs::create_dir(&folder);
+        let new = OpenOptions::new().write(true).create_new(true).open(&file);
+        let _ = new.and_then(|mut new| new.write_all(text.as_bytes()));
+    }
 }
 
 /// The value of `key` in the user's file, or `usual`.
@@ -65,25 +86,17 @@ fn setting<T: Copy>(
     usual: T,
     words: &[(&str, T); 2],
 ) -> Result<T, Failure> {
-    // A home that is not absolute would be a folder of whatever workspace this runs in.
-    let Some(home) = home.filter(|home| home.is_absolute()) else {
+    let Some(home) = absolute(home) else {
         return Ok(usual);
     };
     let folder = home.join(".gwz.conf");
     let file = folder.join("config");
-    // A link that leads nowhere is there, and is told below as a file that cannot be read.
-    let there = || fs::symlink_metadata(&file).map(drop);
-    if there().is_err_and(|error| error.kind() == ErrorKind::NotFound) {
-        // Another gwz may write the same at the same time; the file that is there stays.
-        let _ = fs::create_dir(&folder);
-        let new = OpenOptions::new().write(true).create_new(true).open(&file);
-        let _ = new.and_then(|mut new| new.write_all(text(SignInRules::default()).as_bytes()));
-    }
     let unread = |error| {
         let text = format!("~/.gwz.conf/config cannot be read: {error}");
         Failure::new(FailureKind::BadSetting, text)
     };
-    if let Err(error) = there() {
+    // A link that leads nowhere is there, and is told below as a file that cannot be read.
+    if let Err(error) = fs::symlink_metadata(&file) {
         if fs::symlink_metadata(&folder).is_ok_and(|folder| folder.is_symlink()) {
             fs::metadata(&folder).map_err(unread)?;
         }
