@@ -57,7 +57,7 @@ pub(in crate::workspace_ops::merge) fn root_finalization_is_exact_view<B: GitBac
         .into_iter()
         .map(|file| file.path)
         .collect::<Vec<_>>();
-    let status = backend.status(root)?;
+    let status = crate::git::status_besides_submodules(backend, root)?;
     Ok(status.unresolved == 0
         && status
             .files
@@ -112,7 +112,7 @@ pub(in crate::workspace_ops::merge) fn interrupted_evidence_rollback_is_exact_vi
         .into_iter()
         .map(|file| file.path)
         .collect::<Vec<_>>();
-    let status = backend.status(root)?;
+    let status = crate::git::status_besides_submodules(backend, root)?;
     Ok(status.unresolved == 0
         && status.files.iter().all(|file| {
             allowed.iter().any(|path| path == &file.path)

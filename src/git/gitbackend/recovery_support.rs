@@ -225,7 +225,7 @@ pub(super) fn validate_abort_index_and_worktree(
     merge_head: git2::Oid,
 ) -> ModelResult<()> {
     let conflicts = validate_recovery_index(repo, before, merge_head)?;
-    let status = backend.status(path)?;
+    let status = status_besides_submodules(backend, path)?;
     let unexpected_worktree_change = status
         .files
         .iter()
@@ -246,7 +246,7 @@ pub(super) fn validate_resolution_index_and_worktree(
     merge_head: git2::Oid,
 ) -> ModelResult<()> {
     validate_recovery_index(repo, before, merge_head)?;
-    let status = backend.status(path)?;
+    let status = status_besides_submodules(backend, path)?;
     if status.unresolved > 0 || status.unstaged > 0 || status.untracked > 0 {
         return Err(recovery_dirty(
             "merge resolution must be fully resolved and staged with no unrelated worktree changes",
@@ -364,7 +364,7 @@ pub(super) fn ensure_clean_recovery_state(
     // Rollback availability: untracked checked-artifact private residue (the
     // permanent Windows durability anchor) is product infrastructure, never a
     // reason to refuse a checked rollback.
-    if status_dirty_outside_checked_artifact_private(&backend.status(path)?) {
+    if status_dirty_outside_checked_artifact_private(&status_besides_submodules(backend, path)?) {
         return Err(recovery_dirty(
             "rollback requires a clean index and worktree",
         ));

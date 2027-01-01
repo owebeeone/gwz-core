@@ -195,7 +195,7 @@ pub(super) fn validate_prepared_merge_upstream_in_repo(
 ) -> ModelResult<GitMergeAnalysisKind> {
     ensure_no_integration_in_progress(repo)?;
     validate_checked_merge_head(repo, branch, expected)?;
-    if rule.blocks(&backend.status(path)?) {
+    if rule.blocks(&status_besides_submodules(backend, path)?) {
         return Err(ModelError::new(
             ErrorCode::DirtyMember,
             "merge requires a clean index and worktree",

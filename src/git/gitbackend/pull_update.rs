@@ -261,16 +261,18 @@ impl GitPullUpdate for Git2Backend {
         message: &str,
         prepared: &GitPreparedMerge,
     ) -> ModelResult<GitIntegrateResult> {
-        execute_prepared_merge_upstream_checked_with(
-            self,
-            path,
-            branch,
-            expected_before,
-            source_commit,
-            message,
-            prepared,
-            WorktreeRule::AllowUntracked,
-        )
+        self.unbroken(|| {
+            execute_prepared_merge_upstream_checked_with(
+                self,
+                path,
+                branch,
+                expected_before,
+                source_commit,
+                message,
+                prepared,
+                WorktreeRule::AllowUntracked,
+            )
+        })
     }
 }
 

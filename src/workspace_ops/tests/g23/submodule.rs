@@ -1,0 +1,240 @@
+//! A merge moves the commit that a repository records for a submodule, and not what is
+//! checked out in it, as `git merge` does.
+
+use super::*;
+use crate::git::GitRepositoryState as RepositoryState;
+
+const ONE: &str = "one";
+const TWO: &str = "two";
+
+/// Two members, `app` and `lib`. `app` has the submodule `sub`.
+struct Place {
+    temp: TempDir,
+    backend: crate::git::Git2Backend,
+    app: PathBuf,
+    lib: PathBuf,
+}
+
+impl Place {
+    fn new(name: &str) -> Self {
+        let temp = TempDir::new(name);
+        let backend = crate::git::Git2Backend::new();
+        let _fixture = init_two_member_workspace(temp.path(), &backend);
+        let (app, lib) = (temp.path().join("app"), temp.path().join("lib"));
+        git2::Repository::init(app.join("sub")).unwrap();
+        let place = Self {
+            temp,
+            backend,
+            app,
+            lib,
+        };
+        commit_file(&place.sub(), "f", ONE, ONE, &[]).unwrap();
+        let modules = "[submodule \"sub\"]\n\tpath = sub\n\turl = ./sub\n";
+        fs::write(place.app.join(".gitmodules"), modules).unwrap();
+        place
+            .backend
+            .stage_paths(&place.app, &[".gitmodules"])
+            .unwrap();
+        place.record("sub at one");
+        let request = crate::CaptureRequest {
+            meta: request_meta(),
+            ..Default::default()
+        };
+        handle_capture(&place.backend, place.temp.path(), request, "op_capture").unwrap();
+        commit_workspace_root(place.temp.path());
+        place
+    }
+
+    fn sub(&self) -> PathBuf {
+        self.app.join("sub")
+    }
+
+    /// Commits `text` in the submodule.
+    fn advance(&self, text: &str) -> String {
+        let head = self.backend.head(&self.sub()).unwrap().commit.unwrap();
+        let parent = git2::Oid::from_str(&head).unwrap();
+        commit_file(&self.sub(), "f", text, text, &[parent]).unwrap()
+    }
+
+    /// Checks `commit` out in the submodule, as `git submodule update` does.
+    fn update(&self, commit: &str) {
+        self.backend.checkout_commit(&self.sub(), commit).unwrap();
+    }
+
+    /// Commits in the member what is checked out in the submodule.
+    fn record(&self, message: &str) {
+        let repository = git2::Repository::open(&self.app).unwrap();
+        let mut index = repository.index().unwrap();
+        index.add_path(Path::new("sub")).unwrap();
+        index.write().unwrap();
+        self.backend.commit(&self.app, message, false).unwrap();
+    }
+
+    /// On `feature/source` the member records a later commit, which it gives with the first.
+    /// The submodule is at the first one again.
+    fn moved_on_source(&self) -> (String, String) {
+        let one = self.backend.head(&self.sub()).unwrap().commit.unwrap();
+        self.backend
+            .branch_create(&self.app, "feature/source", "HEAD")
+            .unwrap();
+        self.backend
+            .switch_branch(&self.app, "feature/source")
+            .unwrap();
+        let two = self.advance(TWO);
+        self.record("sub at two");
+        self.update(&one);
+        // The switch is strict about a submodule at another commit.
+        git2::Repository::open(&self.app)
+            .unwrap()
+            .set_head("refs/heads/main")
+            .unwrap();
+        self.backend
+            .reset_hard(&self.app, "main", "refs/heads/main")
+            .unwrap();
+        (one, two)
+    }
+
+    fn merge(&self, members: &[&str], operation: &str) -> crate::MergeResponse {
+        let mut request = request(false);
+        request.meta.selection = Some(crate::Selection {
+            targets: members.iter().map(|name| (*name).to_owned()).collect(),
+            ..Default::default()
+        });
+        handle_merge(&self.backend, self.temp.path(), request, operation).unwrap()
+    }
+
+    fn resume(&self, op: crate::MergeOp, merge: &crate::MergeResponse) -> crate::MergeResponse {
+        let request = recovery_request(op, merge.merge_id.clone());
+        handle_merge(&self.backend, self.temp.path(), request, "op_resume").unwrap()
+    }
+
+    fn recorded(&self) -> String {
+        let index = git2::Repository::open(&self.app).unwrap().index().unwrap();
+        index.get_path(Path::new("sub"), 0).unwrap().id.to_string()
+    }
+
+    fn checked_out(&self) -> String {
+        fs::read_to_string(self.sub().join("f")).unwrap()
+    }
+}
+
+#[test]
+fn a_merge_that_moves_a_submodule_completes_and_the_next_one_too() {
+    let place = Place::new("merge-submodule");
+    let (_, two) = place.moved_on_source();
+    let merged = place.merge(&["app"], "op_first");
+    assert_eq!(merged.state, crate::MergeOperationState::Completed);
+    assert_eq!(
+        merged.repos[0].state,
+        crate::MergeParticipantState::FastForwarded
+    );
+    assert_eq!(
+        (place.recorded(), place.checked_out()),
+        (two, ONE.to_owned())
+    );
+
+    // The submodule is behind now, which is in nobody's way.
+    place
+        .backend
+        .branch_delete(&place.app, "feature/source")
+        .unwrap();
+    let head = place.backend.head(&place.app).unwrap().commit.unwrap();
+    let repository = git2::Repository::open(&place.app).unwrap();
+    let head = repository
+        .find_commit(git2::Oid::from_str(&head).unwrap())
+        .unwrap();
+    let mut tree = repository.treebuilder(Some(&head.tree().unwrap())).unwrap();
+    let blob = repository.blob(b"new").unwrap();
+    tree.insert("new", blob, 0o100_644).unwrap();
+    let tree = repository.find_tree(tree.write().unwrap()).unwrap();
+    let who = git2::Signature::now("t", "t@example.invalid").unwrap();
+    let name = Some("refs/heads/feature/source");
+    repository
+        .commit(name, &who, &who, "new", &tree, &[&head])
+        .unwrap();
+    let merged = place.merge(&["app"], "op_second");
+    assert_eq!(merged.state, crate::MergeOperationState::Completed);
+    assert_eq!(fs::read(place.app.join("new")).unwrap(), b"new");
+    assert_eq!(place.checked_out(), ONE);
+}
+
+#[test]
+fn a_member_whose_submodule_moved_is_rolled_back() {
+    for (number, updated) in [false, true].into_iter().enumerate() {
+        let place = Place::new("merge-submodule-abort");
+        let (one, two) = place.moved_on_source();
+        feature_commit(&place.backend, &place.lib, "README.md", "theirs\n");
+        let ours = place.backend.head(&place.lib).unwrap().commit.unwrap();
+        let parent = git2::Oid::from_str(&ours).unwrap();
+        commit_file(&place.lib, "README.md", "ours\n", "ours", &[parent]).unwrap();
+
+        let merge = place.merge(&["app", "lib"], "op_merge");
+        assert_eq!(merge.state, crate::MergeOperationState::AwaitingResolution);
+        assert_eq!(place.recorded(), two);
+        if updated {
+            place.update(&two);
+        }
+        let aborted = place.resume(crate::MergeOp::Abort, &merge);
+        assert_eq!(
+            aborted.state,
+            crate::MergeOperationState::Aborted,
+            "{number}"
+        );
+        assert_eq!(place.recorded(), one);
+        assert_eq!(place.checked_out(), if updated { TWO } else { ONE });
+    }
+}
+
+#[test]
+fn a_submodule_that_both_sides_moved_is_a_conflict_to_resolve_or_to_abort() {
+    for op in [crate::MergeOp::Resume, crate::MergeOp::Abort] {
+        let place = Place::new("merge-submodule-conflict");
+        let (_, two) = place.moved_on_source();
+        let three = place.advance("three");
+        place.record("sub at three");
+
+        let merge = place.merge(&["app"], "op_merge");
+        assert_eq!(merge.state, crate::MergeOperationState::AwaitingResolution);
+        assert_eq!(merge.repos[0].conflict_paths, ["sub"]);
+        if op == crate::MergeOp::Resume {
+            place.update(&two);
+            // As `gwz add` does while a merge is open.
+            place
+                .backend
+                .stage_paths_allowing_other_conflicts(&place.app, &["sub"])
+                .unwrap();
+            let done = place.resume(op, &merge);
+            assert_eq!(done.state, crate::MergeOperationState::Completed);
+            assert_eq!(place.recorded(), two);
+        } else {
+            let done = place.resume(op, &merge);
+            assert_eq!(done.state, crate::MergeOperationState::Aborted);
+            assert_eq!(place.recorded(), three);
+        }
+        assert_eq!(
+            place.backend.repository_state(&place.app).unwrap(),
+            RepositoryState::Clean
+        );
+    }
+}
+
+#[test]
+fn a_change_of_the_recorded_commit_and_other_work_still_count() {
+    let place = Place::new("submodule-status");
+    let status = || crate::git::status_besides_submodules(&place.backend, &place.app).unwrap();
+    place.advance(TWO);
+    assert!(place.backend.status(&place.app).unwrap().is_dirty);
+    assert!(!status().is_dirty && status().files.is_empty());
+    fs::write(place.app.join("README.md"), "work").unwrap();
+    assert!(status().is_dirty && status().unstaged == 1);
+    git2::Repository::open(&place.app)
+        .unwrap()
+        .checkout_head(Some(
+            git2::build::CheckoutBuilder::new()
+                .path("README.md")
+                .force(),
+        ))
+        .unwrap();
+    place.backend.stage_paths(&place.app, &["sub"]).unwrap();
+    assert!(status().is_dirty && status().staged == 1);
+}

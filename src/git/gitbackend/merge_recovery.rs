@@ -1,3 +1,4 @@
+use super::besides_submodules::SUBMODULE;
 use super::merge_support::{
     conflict_paths, merge_signature, merge_signatures, prepared_signature, same_signature,
 };
@@ -107,6 +108,15 @@ pub(super) fn merge_conflict_snapshot(
                 "failed to read original conflict file '{relative}': {error}"
             ))
         })?;
+        // A submodule has no file with both sides. The merge leaves its folder as it is.
+        let submodule = |entry: git2::IndexEntry| entry.path == raw && entry.mode == SUBMODULE;
+        if metadata.file_type().is_dir() && current.iter().any(submodule) {
+            files.push(GitConflictFileSnapshot {
+                path: relative.to_owned(),
+                sha256: format!("{:x}", Sha256::digest(b"submodule")),
+            });
+            continue;
+        }
         if !metadata.file_type().is_file() {
             return Err(recovery_dirty(format!(
                 "conflict file '{relative}' is not an ordinary file and requires manual recovery"

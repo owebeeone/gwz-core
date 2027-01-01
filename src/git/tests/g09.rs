@@ -155,4 +155,22 @@ fn a_commit_a_tag_and_the_writing_of_an_index_are_work_to_finish() {
     assert_eq!(times.load(Ordering::SeqCst), 3);
     backend.tag_delete(&repo, "v1").unwrap();
     assert_eq!(times.load(Ordering::SeqCst), 4);
+
+    // What moves a branch, an index or a working tree, as `merge`, `switch` and `stash` do.
+    backend.branch_create(&repo, "side", "HEAD").unwrap();
+    backend.switch_branch(&repo, "side").unwrap();
+    assert_eq!(times.load(Ordering::SeqCst), 6);
+    std::fs::write(repo.join("more"), "side").unwrap();
+    backend.stage_paths(&repo, &["more"]).unwrap();
+    backend.commit(&repo, "side", false).unwrap();
+    backend.switch_branch(&repo, "main").unwrap();
+    assert_eq!(times.load(Ordering::SeqCst), 9);
+    backend.merge_upstream(&repo, "main", "side").unwrap();
+    assert_eq!(times.load(Ordering::SeqCst), 10);
+    std::fs::write(repo.join("more"), "stash").unwrap();
+    backend
+        .stash_push(&repo, "kept", GitStashPushOptions::default())
+        .unwrap();
+    assert_eq!(times.load(Ordering::SeqCst), 11);
+    assert_eq!(std::fs::read(repo.join("more")).unwrap(), b"side");
 }

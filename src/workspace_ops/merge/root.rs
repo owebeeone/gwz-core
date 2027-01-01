@@ -21,7 +21,7 @@ pub(in crate::workspace_ops::merge) use finalization::{
     evidence_parent_view, interrupted_evidence_rollback_is_exact_view,
     root_finalization_is_exact_view,
 };
-pub(super) use planning::preflight_root;
+pub(super) use planning::{preflight_root, preflight_unselected_root};
 pub(in crate::workspace_ops::merge) use reconciliation::frozen_manifest;
 
 pub(in crate::workspace_ops) fn open_merge_stage_member_paths<B: GitBackend>(

@@ -95,7 +95,7 @@ pub(crate) fn unstaged_statuses() -> git2::Status {
 /// confirm HEAD now resolves to `expected` and the tracked worktree matches it
 /// (no staged or unstaged drift). Catches the F0 class of bug — a ref advanced
 /// without the worktree following, or vice versa — before the primitive reports
-/// success. Untracked files are ignored.
+/// success. Untracked files are ignored, and so is what is checked out in a submodule.
 pub(crate) fn verify_checkout_state(path: &Path, expected: git2::Oid) -> ModelResult<()> {
     let repo = open_repo(path)?;
     let head_oid = repo
@@ -116,9 +116,12 @@ pub(crate) fn verify_checkout_state(path: &Path, expected: git2::Oid) -> ModelRe
         .map_err(git_error)?
         .iter()
         .any(|entry| {
+            let recorded = entry.index_to_workdir();
+            let mode = recorded.map_or(0, |delta| u32::from(delta.old_file().mode()));
             entry
                 .status()
                 .intersects(staged_statuses() | unstaged_statuses())
+                && !differs_in_submodule(mode, entry.status())
         });
     if drifted {
         return Err(ModelError::new(

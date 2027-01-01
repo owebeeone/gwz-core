@@ -236,7 +236,11 @@ pub(super) fn read_live_participant<B: GitBackend>(
         branch: head.branch,
         head: head.commit,
         target_ref,
-        status: member_result(backend.status(path), target_id, &participant.path)?,
+        status: member_result(
+            crate::git::status_besides_submodules(backend, path),
+            target_id,
+            &participant.path,
+        )?,
         repository_state,
         merge_state,
         native_detail_error,

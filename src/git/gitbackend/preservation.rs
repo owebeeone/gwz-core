@@ -172,7 +172,7 @@ pub(super) fn stash_for_merge_preservation(
     validate_merge_id(merge_id)?;
     let stash_id = format!("stash_{merge_id}");
     let message = format!("gwz:{stash_id}: merge preservation");
-    let status = backend.status(path)?;
+    let status = status_besides_submodules(backend, path)?;
     if status.unresolved > 0 || backend.repository_state(path)? != GitRepositoryState::Clean {
         return Err(ModelError::new(
             ErrorCode::MergeRecoveryRequired,
@@ -265,7 +265,7 @@ pub(super) fn stash_for_merge_preservation_checked(
     }
     let stash_id = format!("stash_{merge_id}");
     let message = format!("gwz:{stash_id}: merge preservation");
-    let status = backend.status(path)?;
+    let status = status_besides_submodules(backend, path)?;
     if status.unresolved > 0 {
         return Err(ModelError::new(
             ErrorCode::PreservationEvidenceMismatch,

@@ -76,7 +76,7 @@ pub(super) fn merge_upstream(
     branch: &str,
     upstream_ref: &str,
 ) -> ModelResult<GitIntegrateResult> {
-    let status = backend.status(path)?;
+    let status = status_besides_submodules(backend, path)?;
     if status.is_dirty {
         return Err(ModelError::new(
             ErrorCode::DirtyMember,
@@ -176,7 +176,7 @@ pub(super) fn prepare_merge_upstream_checked_with(
     let source = git2::Oid::from_str(source_commit).map_err(git_error)?;
     let repo = open_repo(path)?;
     ensure_no_integration_in_progress(&repo)?;
-    let status = backend.status(path)?;
+    let status = status_besides_submodules(backend, path)?;
     if rule.blocks(&status) {
         return Err(ModelError::new(
             ErrorCode::DirtyMember,
@@ -482,7 +482,7 @@ pub(super) fn rebase_onto(
     }
     if analysis.is_fast_forward() {
         // Nothing to replay: `git rebase` of a strictly-behind branch fast-forwards.
-        let ff = backend.fast_forward(path, branch, upstream_ref)?;
+        let ff = super::refs::fast_forward(backend, path, branch, upstream_ref)?;
         return Ok(GitIntegrateResult {
             commit: ff.commit,
             conflicts: Vec::new(),

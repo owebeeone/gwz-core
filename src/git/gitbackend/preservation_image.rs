@@ -148,6 +148,10 @@ fn live_entries(
                 | git2::Status::INDEX_RENAMED
                 | git2::Status::INDEX_TYPECHANGE,
         );
+        let mode = entries.get(path).and_then(|row| row.index.first());
+        if mode.is_some_and(|item| differs_in_submodule(item.mode, flags)) {
+            continue;
+        }
         dirty.unstaged |= flags.intersects(
             git2::Status::WT_MODIFIED
                 | git2::Status::WT_DELETED

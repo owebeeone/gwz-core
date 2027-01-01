@@ -28,5 +28,7 @@ mod root_recovery;
 mod root_stage;
 mod root_start;
 mod start;
+mod submodule;
+mod uncommitted_lock;
 
 use fixtures::*;

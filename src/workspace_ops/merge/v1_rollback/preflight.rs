@@ -226,7 +226,7 @@ fn exact_clean_before<B: GitBackend>(
     let path =
         crate::workspace_ops::merge::status::validated_participant_path(root, member_id, row)?;
     let head = backend.head(&path)?;
-    let status = backend.status(&path)?;
+    let status = crate::git::status_besides_submodules(backend, &path)?;
     Ok(
         backend.repository_state(&path)? == crate::git::GitRepositoryState::Clean
             && !head.is_detached

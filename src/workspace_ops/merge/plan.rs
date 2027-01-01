@@ -50,17 +50,23 @@ pub(crate) fn plan_merge<B: GitBackend>(
             extensions: Default::default(),
         },
     )?;
-    if plan
+    let moves = plan
         .participants
         .iter()
-        .any(|participant| participant.analysis != Some(crate::MergeAnalysisKind::UpToDate))
-        && (root_head.is_detached || root_head.branch.is_none())
-    {
+        .any(|participant| participant.analysis != Some(crate::MergeAnalysisKind::UpToDate));
+    if moves && (root_head.is_detached || root_head.branch.is_none()) {
         return Err(ModelError::new(
             ErrorCode::BranchDetachedHead,
             "workspace root must be on an attached branch to publish merge evidence",
         )
         .with_member("@root", "."));
+    }
+    let root_takes_part = plan
+        .participants
+        .iter()
+        .any(|participant| participant.target_kind == MergeTargetKind::Root);
+    if !root_takes_part {
+        super::root::preflight_unselected_root(backend, root, &plan.baseline, moves)?;
     }
     Ok(plan)
 }
@@ -98,7 +104,7 @@ impl<B: GitBackend> PlanningBackend for BackendPlanningView<'_, B> {
         self.0.is_repository(path)
     }
     fn status(&self, path: &Path) -> ModelResult<GitStatus> {
-        self.0.status(path)
+        crate::git::status_besides_submodules(self.0, path)
     }
     fn head(&self, path: &Path) -> ModelResult<GitHeadState> {
         self.0.head(path)

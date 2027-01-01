@@ -109,7 +109,7 @@ pub(super) fn verify_merge_result_with(
     rule: super::pull_update::WorktreeRule,
 ) -> ModelResult<()> {
     let observed = backend.head(path)?;
-    let status = backend.status(path)?;
+    let status = status_besides_submodules(backend, path)?;
     let dirty = match rule {
         super::pull_update::WorktreeRule::RequireClean => {
             status_dirty_outside_checked_artifact_private(&status)

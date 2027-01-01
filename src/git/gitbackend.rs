@@ -13,6 +13,7 @@ use super::*;
 
 mod authority_backend;
 mod backend;
+mod besides_submodules;
 mod commits;
 mod comparison;
 mod contract;
@@ -41,6 +42,7 @@ mod types;
 
 pub use authority_backend::MergeAuthorityBackend;
 pub use backend::*;
+pub(crate) use besides_submodules::{differs_in_submodule, status_besides_submodules};
 pub use contract::*;
 #[cfg(not(test))]
 pub use factory::make_repository;
@@ -87,6 +89,17 @@ macro_rules! delegate {
     };
 }
 
+/// As `delegate`, for what writes an index, a working tree or a branch. The process is not to
+/// end in it: libgit2 would leave its lock files. None of these may call another of them
+/// through the backend, which would wait for itself. See [`Git2Backend::finishing_with`].
+macro_rules! delegate_unbroken {
+    ($name:ident($($arg:ident: $arg_type:ty),* $(,)?) -> $result:ty => $module:ident::$function:ident) => {
+        fn $name(&self $(, $arg: $arg_type)*) -> $result {
+            self.unbroken(|| $module::$function(self $(, $arg)*))
+        }
+    };
+}
+
 impl GitBackend for Git2Backend {
     delegate!(repository_index(path: &Path) -> ModelResult<GitIndexSnapshot> => reads::repository_index);
     delegate!(repository_paths(path: &Path) -> ModelResult<GitRepositoryPaths> => reads::repository_paths);
@@ -121,7 +134,7 @@ impl GitBackend for Git2Backend {
         root: &Path,
         form: &GitRootManagedIndexForm,
     ) -> ModelResult<()> {
-        preservation_root::index::rewrite(self.filesystem.as_ref(), root, form)
+        self.unbroken(|| preservation_root::index::rewrite(self.filesystem.as_ref(), root, form))
     }
 
     #[cfg(test)]
@@ -227,27 +240,27 @@ impl GitBackend for Git2Backend {
     delegate!(commit_matches_merge(path: &Path, commit: &str, first_parent: &str, second_parent: &str, message: &str,) -> ModelResult<bool> => merge_prepared::commit_matches_merge);
     delegate!(commit_matches_prepared_merge(path: &Path, commit: &str, first_parent: &str, second_parent: &str, message: &str, prepared: &GitPreparedCommit,) -> ModelResult<bool> => merge_prepared::commit_matches_prepared_merge);
     delegate!(create_repo(path: &Path) -> ModelResult<GitCreateResult> => repository::create_repo);
-    delegate!(fast_forward(path: &Path, branch: &str, upstream_ref: &str,) -> ModelResult<GitUpdateResult> => refs::fast_forward);
+    delegate_unbroken!(fast_forward(path: &Path, branch: &str, upstream_ref: &str,) -> ModelResult<GitUpdateResult> => refs::fast_forward);
     delegate!(merge_upstream(path: &Path, branch: &str, upstream_ref: &str,) -> ModelResult<GitIntegrateResult> => merge_prepared::merge_upstream);
     delegate!(merge_upstream_checked(path: &Path, branch: &str, expected_before: &str, source_commit: &str, message: &str, attribution: Option<&crate::model::OperationAttribution>,) -> ModelResult<GitIntegrateResult> => merge_prepared::merge_upstream_checked);
     delegate!(prepare_merge_upstream_checked(path: &Path, branch: &str, expected_before: &str, source_commit: &str, attribution: Option<&crate::model::OperationAttribution>,) -> ModelResult<GitPreparedMerge> => merge_prepared::prepare_merge_upstream_checked);
     delegate!(prepare_merge_upstream_mode_checked(path: &Path, branch: &str, expected_before: &str, source_commit: &str, mode: GitPreparedMergeMode, attribution: Option<&crate::model::OperationAttribution>,) -> ModelResult<GitPreparedMerge> => merge_prepared::prepare_merge_upstream_mode_checked);
     delegate!(validate_prepared_merge_upstream_state(path: &Path, branch: &str, expected_before: &str, source_commit: &str, prepared: &GitPreparedMerge,) -> ModelResult<()> => merge_prepared::validate_prepared_merge_upstream_state);
-    delegate!(execute_prepared_merge_upstream_checked(path: &Path, branch: &str, expected_before: &str, source_commit: &str, message: &str, prepared: &GitPreparedMerge,) -> ModelResult<GitIntegrateResult> => merge_prepared::execute_prepared_merge_upstream_checked);
+    delegate_unbroken!(execute_prepared_merge_upstream_checked(path: &Path, branch: &str, expected_before: &str, source_commit: &str, message: &str, prepared: &GitPreparedMerge,) -> ModelResult<GitIntegrateResult> => merge_prepared::execute_prepared_merge_upstream_checked);
     delegate!(merge_analysis(path: &Path, target_branch: &str, source: &str,) -> ModelResult<GitMergeAnalysis> => merge_prepared::merge_analysis);
     delegate!(merge_simulate(path: &Path, target_commit: &str, source_commit: &str,) -> ModelResult<GitMergeSimulation> => merge_prepared::merge_simulate);
     delegate!(merge_state(path: &Path) -> ModelResult<Option<GitNativeMergeState>> => merge_recovery::merge_state);
     delegate!(repository_state(path: &Path) -> ModelResult<GitRepositoryState> => merge_recovery::repository_state);
     delegate!(validate_merge_recovery_state(path: &Path, expected_before: &str, expected_merge_head: &str, require_resolved: bool,) -> ModelResult<()> => merge_recovery::validate_merge_recovery_state);
     delegate!(merge_conflict_snapshot(path: &Path, expected_before: &str, expected_merge_head: &str,) -> ModelResult<GitMergeConflictSnapshot> => merge_recovery::merge_conflict_snapshot);
-    delegate!(abort_merge(path: &Path, expected_before: &str, expected_merge_head: &str,) -> ModelResult<()> => merge_recovery::abort_merge);
-    delegate!(set_branch_target_checked(path: &Path, branch: &str, expected_current: &str, target: &str,) -> ModelResult<GitUpdateResult> => merge_recovery::set_branch_target_checked);
-    delegate!(delete_branch_target_checked(path: &Path, branch: &str, expected_current: &str,) -> ModelResult<()> => merge_recovery::delete_branch_target_checked);
-    delegate!(create_backup_ref(path: &Path, name: &str, target: &str,) -> ModelResult<GitBackupRefResult> => preservation::create_backup_ref);
-    delegate!(create_backup_ref_checked(path: &Path, branch: &str, expected_head: &str, name: &str, target: &str,) -> ModelResult<GitBackupRefResult> => preservation::create_backup_ref_checked);
-    delegate!(delete_backup_ref_checked(path: &Path, name: &str, expected_target: &str,) -> ModelResult<()> => preservation::delete_backup_ref_checked);
-    delegate!(stash_for_merge_preservation(path: &Path, merge_id: &str, include_untracked: bool,) -> ModelResult<GitStashPushResult> => preservation::stash_for_merge_preservation);
-    delegate!(stash_for_merge_preservation_checked(path: &Path, branch: &str, expected_head: &str, expected_preimage_sha256: &str, merge_id: &str, include_untracked: bool,) -> ModelResult<GitStashPushResult> => preservation::stash_for_merge_preservation_checked);
+    delegate_unbroken!(abort_merge(path: &Path, expected_before: &str, expected_merge_head: &str,) -> ModelResult<()> => merge_recovery::abort_merge);
+    delegate_unbroken!(set_branch_target_checked(path: &Path, branch: &str, expected_current: &str, target: &str,) -> ModelResult<GitUpdateResult> => merge_recovery::set_branch_target_checked);
+    delegate_unbroken!(delete_branch_target_checked(path: &Path, branch: &str, expected_current: &str,) -> ModelResult<()> => merge_recovery::delete_branch_target_checked);
+    delegate_unbroken!(create_backup_ref(path: &Path, name: &str, target: &str,) -> ModelResult<GitBackupRefResult> => preservation::create_backup_ref);
+    delegate_unbroken!(create_backup_ref_checked(path: &Path, branch: &str, expected_head: &str, name: &str, target: &str,) -> ModelResult<GitBackupRefResult> => preservation::create_backup_ref_checked);
+    delegate_unbroken!(delete_backup_ref_checked(path: &Path, name: &str, expected_target: &str,) -> ModelResult<()> => preservation::delete_backup_ref_checked);
+    delegate_unbroken!(stash_for_merge_preservation(path: &Path, merge_id: &str, include_untracked: bool,) -> ModelResult<GitStashPushResult> => preservation::stash_for_merge_preservation);
+    delegate_unbroken!(stash_for_merge_preservation_checked(path: &Path, branch: &str, expected_head: &str, expected_preimage_sha256: &str, merge_id: &str, include_untracked: bool,) -> ModelResult<GitStashPushResult> => preservation::stash_for_merge_preservation_checked);
     delegate!(preservation_image(path: &Path, include_untracked: bool,) -> ModelResult<GitPreservationImage> => preservation::preservation_image);
     delegate!(observe_direct_ref(path: &Path, name: &str,) -> ModelResult<GitDirectRefObservation> => preservation::observe_direct_ref);
     delegate!(checkout_matches_commit(path: &Path, branch: &str, commit: &str,) -> ModelResult<bool> => preservation::checkout_matches_commit);
@@ -299,23 +312,23 @@ impl GitBackend for Git2Backend {
     }
     delegate!(index_matches_candidate_files(path: &Path, expected_files: &[GitCandidateFile], absent_paths: &[String],) -> ModelResult<bool> => preservation::index_matches_candidate_files);
     delegate!(index_entries_match_candidate_files(path: &Path, expected_files: &[GitCandidateFile], absent_paths: &[String],) -> ModelResult<bool> => preservation::index_entries_match_candidate_files);
-    delegate!(commit_bootstrap_paths_checked(root: &Path, expected_head: Option<&str>, paths: &[&str], message: &str,) -> ModelResult<Option<GitScopedCommitResult>> => scoped_evidence::commit_bootstrap_paths_checked);
-    delegate!(commit_gwz_paths_checked(root: &Path, expected_head: Option<&str>, candidate_files: &[GitCandidateFile], message: &str,) -> ModelResult<GitScopedCommitResult> => scoped_evidence::commit_gwz_paths_checked);
+    delegate_unbroken!(commit_bootstrap_paths_checked(root: &Path, expected_head: Option<&str>, paths: &[&str], message: &str,) -> ModelResult<Option<GitScopedCommitResult>> => scoped_evidence::commit_bootstrap_paths_checked);
+    delegate_unbroken!(commit_gwz_paths_checked(root: &Path, expected_head: Option<&str>, candidate_files: &[GitCandidateFile], message: &str,) -> ModelResult<GitScopedCommitResult> => scoped_evidence::commit_gwz_paths_checked);
     delegate!(verify_gwz_paths_commit(root: &Path, commit: &str, expected_parent: Option<&str>, candidate_files: &[GitCandidateFile], message: &str,) -> ModelResult<GitScopedCommitResult> => scoped_evidence::verify_gwz_paths_commit);
-    delegate!(rollback_gwz_paths_commit_checked(root: &Path, branch: &str, commit: &str, expected_parent: Option<&str>, candidate_files: &[GitCandidateFile], message: &str,) -> ModelResult<()> => scoped_evidence::rollback_gwz_paths_commit_checked);
-    delegate!(rebase_onto(path: &Path, branch: &str, upstream_ref: &str,) -> ModelResult<GitIntegrateResult> => merge_prepared::rebase_onto);
-    delegate!(reset_hard(path: &Path, branch: &str, upstream_ref: &str,) -> ModelResult<GitUpdateResult> => repository::reset_hard);
-    delegate!(checkout_commit(path: &Path, commit: &str) -> ModelResult<GitUpdateResult> => repository::checkout_commit);
-    delegate!(checkout_branch(path: &Path, branch: &str, commit: &str,) -> ModelResult<GitUpdateResult> => repository::checkout_branch);
+    delegate_unbroken!(rollback_gwz_paths_commit_checked(root: &Path, branch: &str, commit: &str, expected_parent: Option<&str>, candidate_files: &[GitCandidateFile], message: &str,) -> ModelResult<()> => scoped_evidence::rollback_gwz_paths_commit_checked);
+    delegate_unbroken!(rebase_onto(path: &Path, branch: &str, upstream_ref: &str,) -> ModelResult<GitIntegrateResult> => merge_prepared::rebase_onto);
+    delegate_unbroken!(reset_hard(path: &Path, branch: &str, upstream_ref: &str,) -> ModelResult<GitUpdateResult> => repository::reset_hard);
+    delegate_unbroken!(checkout_commit(path: &Path, commit: &str) -> ModelResult<GitUpdateResult> => repository::checkout_commit);
+    delegate_unbroken!(checkout_branch(path: &Path, branch: &str, commit: &str,) -> ModelResult<GitUpdateResult> => repository::checkout_branch);
     delegate!(branch_list(path: &Path) -> ModelResult<Vec<GitBranch>> => refs::branch_list);
-    delegate!(branch_create(path: &Path, branch: &str, start_ref: &str,) -> ModelResult<GitBranchCreateResult> => refs::branch_create);
-    delegate!(branch_delete(path: &Path, branch: &str) -> ModelResult<()> => refs::branch_delete);
-    delegate!(switch_branch(path: &Path, branch: &str) -> ModelResult<GitUpdateResult> => refs::switch_branch);
-    delegate!(stash_push(path: &Path, message: &str, options: GitStashPushOptions,) -> ModelResult<GitStashPushResult> => stash::stash_push);
+    delegate_unbroken!(branch_create(path: &Path, branch: &str, start_ref: &str,) -> ModelResult<GitBranchCreateResult> => refs::branch_create);
+    delegate_unbroken!(branch_delete(path: &Path, branch: &str) -> ModelResult<()> => refs::branch_delete);
+    delegate_unbroken!(switch_branch(path: &Path, branch: &str) -> ModelResult<GitUpdateResult> => refs::switch_branch);
+    delegate_unbroken!(stash_push(path: &Path, message: &str, options: GitStashPushOptions,) -> ModelResult<GitStashPushResult> => stash::stash_push);
     delegate!(stash_list(path: &Path) -> ModelResult<Vec<GitStashEntry>> => stash::stash_list);
-    delegate!(stash_apply(path: &Path, target: &GitStashTarget, options: GitStashRestoreOptions,) -> ModelResult<()> => stash::stash_apply);
-    delegate!(stash_pop(path: &Path, target: &GitStashTarget, options: GitStashRestoreOptions,) -> ModelResult<()> => stash::stash_pop);
-    delegate!(stash_drop(path: &Path, target: &GitStashTarget) -> ModelResult<()> => stash::stash_drop);
+    delegate_unbroken!(stash_apply(path: &Path, target: &GitStashTarget, options: GitStashRestoreOptions,) -> ModelResult<()> => stash::stash_apply);
+    delegate_unbroken!(stash_pop(path: &Path, target: &GitStashTarget, options: GitStashRestoreOptions,) -> ModelResult<()> => stash::stash_pop);
+    delegate_unbroken!(stash_drop(path: &Path, target: &GitStashTarget) -> ModelResult<()> => stash::stash_drop);
     delegate!(status(path: &Path) -> ModelResult<GitStatus> => reads::status);
     delegate!(status_with_options(path: &Path, options: GitStatusOptions,) -> ModelResult<GitStatus> => reads::status_with_options);
     delegate!(head(path: &Path) -> ModelResult<GitHeadState> => reads::head);
@@ -327,11 +340,11 @@ impl GitBackend for Git2Backend {
     delegate!(stage_paths(path: &Path, pathspecs: &[&str]) -> ModelResult<GitStageResult> => repository::stage_paths);
     delegate!(stage_paths_allowing_other_conflicts(path: &Path, pathspecs: &[&str],) -> ModelResult<GitStageResult> => repository::stage_paths_allowing_other_conflicts);
     delegate!(commit(path: &Path, message: &str, all: bool) -> ModelResult<GitCommitResult> => commits::commit);
-    delegate!(commit_merge_resolution(path: &Path, message: &str) -> ModelResult<GitCommitResult> => merge_recovery::commit_merge_resolution);
+    delegate_unbroken!(commit_merge_resolution(path: &Path, message: &str) -> ModelResult<GitCommitResult> => merge_recovery::commit_merge_resolution);
     delegate!(commit_merge_resolution_checked(path: &Path, target_branch: &str, expected_before: &str, expected_merge_head: &str, message: &str, attribution: Option<&crate::model::OperationAttribution>,) -> ModelResult<GitCommitResult> => merge_recovery::commit_merge_resolution_checked);
     delegate!(prepare_merge_resolution_checked(path: &Path, target_branch: &str, expected_before: &str, expected_merge_head: &str, attribution: Option<&crate::model::OperationAttribution>,) -> ModelResult<GitPreparedCommit> => merge_recovery::prepare_merge_resolution_checked);
     delegate!(validate_prepared_merge_resolution_state(path: &Path, target_branch: &str, expected_before: &str, expected_merge_head: &str, prepared: &GitPreparedCommit,) -> ModelResult<()> => merge_recovery::validate_prepared_merge_resolution_state);
-    delegate!(commit_prepared_merge_resolution_checked(path: &Path, target_branch: &str, expected_before: &str, expected_merge_head: &str, message: &str, prepared: &GitPreparedCommit,) -> ModelResult<GitCommitResult> => merge_recovery::commit_prepared_merge_resolution_checked);
+    delegate_unbroken!(commit_prepared_merge_resolution_checked(path: &Path, target_branch: &str, expected_before: &str, expected_merge_head: &str, message: &str, prepared: &GitPreparedCommit,) -> ModelResult<GitCommitResult> => merge_recovery::commit_prepared_merge_resolution_checked);
     delegate!(check_program(path: &Path, work: Recording<'_>) -> ModelResult<()> => commits::check_program);
     delegate!(tag_create(path: &Path, name: &str, message: Option<&str>, signed: bool,) -> ModelResult<GitTagResult> => commits::tag_create);
     delegate!(tag_list(path: &Path) -> ModelResult<Vec<String>> => reads::tag_list);

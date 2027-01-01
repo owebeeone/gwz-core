@@ -220,8 +220,7 @@ fn verify_participant_outcomes<B: MergeAuthorityBackend>(
         let head = backend
             .head(&path)
             .map_err(|error| attach(error, member_id, &row.path))?;
-        let status = backend
-            .status(&path)
+        let status = crate::git::status_besides_submodules(backend, &path)
             .map_err(|error| attach(error, member_id, &row.path))?;
         if state != GitRepositoryState::Clean
             || head.is_detached

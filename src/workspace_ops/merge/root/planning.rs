@@ -3,7 +3,9 @@ use std::path::Path;
 use sha2::{Digest, Sha256};
 
 use crate::artifact;
-use crate::git::{GitMergeAnalysisKind, GitStatus};
+use crate::git::{
+    GitBackend, GitCandidateFile, GitMergeAnalysisKind, GitRepositoryState, GitStatus,
+};
 use crate::model::{ErrorCode, ModelError, ModelResult};
 use crate::workspace::WORKSPACE_MANIFEST;
 
@@ -96,6 +98,56 @@ pub(in crate::workspace_ops::merge) fn preflight_root<P: PlanningBackend>(
         predicted_conflict_paths: Vec::new(),
         commit_message: format!("Merge {source} into {branch}"),
     })
+}
+
+/// A merge of members ends in the root, if one of them `moves` with a commit of the lock. This
+/// refuses, before any member moves, what would stop it there. A lock that is staged and not
+/// committed is in nobody's way: it is in that commit.
+pub(in crate::workspace_ops::merge) fn preflight_unselected_root<B: GitBackend>(
+    backend: &B,
+    root: &Path,
+    baseline: &MergeBaseline,
+    moves: bool,
+) -> ModelResult<()> {
+    let files: Vec<_> = [
+        (WORKSPACE_MANIFEST, &baseline.manifest_yaml),
+        (artifact::LOCK_PATH, &baseline.lock_yaml),
+    ]
+    .into_iter()
+    .filter_map(|(path, yaml)| {
+        let bytes = yaml.as_ref()?.as_bytes().to_vec();
+        Some(GitCandidateFile {
+            path: path.to_owned(),
+            bytes,
+        })
+    })
+    .collect();
+    let mut fits = backend
+        .index_entries_match_candidate_files(root, &files, &[])
+        .map_err(root_backend_error)?;
+    if moves {
+        if backend.repository_state(root).map_err(root_backend_error)? != GitRepositoryState::Clean
+        {
+            return Err(root_error(
+                ErrorCode::MergeValidationFailed,
+                "has a native Git operation in progress",
+            ));
+        }
+        let filesystem = crate::filesystem::make_filesystem();
+        let head = baseline.root_head.as_deref();
+        match super::super::integrity::capture_baseline(&filesystem, backend, root, head) {
+            Ok(_) => {}
+            Err(error) if error.code == ErrorCode::MergeDrift => fits = false,
+            Err(error) => return Err(root_backend_error(error)),
+        }
+    }
+    if fits {
+        return Ok(());
+    }
+    Err(root_error(
+        ErrorCode::DirtyMember,
+        "gwz.conf has changes that the merge cannot commit; commit them in the workspace root first",
+    ))
 }
 
 fn verify_baseline_file<P: PlanningBackend>(

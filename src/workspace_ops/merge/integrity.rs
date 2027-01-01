@@ -6,6 +6,7 @@ use crate::artifact::{self, CONF_INTEGRITY_MARKER_PATH};
 use crate::filesystem::{FileSystem, FsKind};
 use crate::git::{GitBackend, GitCandidateFile};
 use crate::model::{ErrorCode, ModelError, ModelResult};
+use crate::workspace::WORKSPACE_MANIFEST;
 
 use super::PublicationCandidate;
 use super::root::artifact_facts::RegularFileFact;
@@ -46,21 +47,19 @@ pub(super) fn capture_baseline<B: GitBackend>(
     head: Option<&str>,
 ) -> ModelResult<Option<Vec<u8>>> {
     let observed = observe(filesystem, root)?;
-    let baseline = match head {
+    let committed = match head {
         Some(head) => backend.read_file_at_commit(root, head, CONF_INTEGRITY_MARKER_PATH)?,
-        // A newly initialized root has no committed tree. Its valid staged
-        // marker belongs to the same initial configuration as the staged lock.
-        // Capture it exactly so abort restores that initial index/worktree state.
-        None => match &observed {
-            RegularFileFact::Missing => None,
-            RegularFileFact::Bytes(bytes)
-                if artifact::inspect_conf_integrity_in(filesystem, root)
-                    == artifact::ConfIntegrityVerdict::Verified =>
-            {
-                Some(bytes.clone())
-            }
-            _ => return Err(drift()),
-        },
+        None => None,
+    };
+    let baseline = match &observed {
+        RegularFileFact::Missing if committed.is_none() => None,
+        RegularFileFact::Bytes(bytes)
+            if committed.as_ref() == Some(bytes)
+                || belongs_to_staged_lock(filesystem, backend, root, head)? =>
+        {
+            Some(bytes.clone())
+        }
+        _ => return Err(drift()),
     };
     let expected = baseline
         .clone()
@@ -81,6 +80,30 @@ pub(super) fn capture_baseline<B: GitBackend>(
         return Err(drift());
     }
     Ok(baseline)
+}
+
+/// A marker that is staged and not committed is that of the staged lock, which the merge takes
+/// into its commit, as after a `gwz commit` in a member. It is captured exactly, so an abort
+/// restores it. The manifest does not go into that commit, so it has to be committed.
+fn belongs_to_staged_lock<B: GitBackend>(
+    filesystem: &dyn FileSystem,
+    backend: &B,
+    root: &Path,
+    head: Option<&str>,
+) -> ModelResult<bool> {
+    if artifact::inspect_conf_integrity_in(filesystem, root)
+        != artifact::ConfIntegrityVerdict::Verified
+    {
+        return Ok(false);
+    }
+    // A root without a commit has its first configuration in the index.
+    let Some(head) = head else {
+        return Ok(true);
+    };
+    let manifest = filesystem
+        .read(&root.join(WORKSPACE_MANIFEST))
+        .map_err(|error| ModelError::new(ErrorCode::IoError, error.to_string()))?;
+    Ok(backend.read_file_at_commit(root, head, WORKSPACE_MANIFEST)? == Some(manifest))
 }
 
 /// Both exact states are resumable before staging. No third value is owned.

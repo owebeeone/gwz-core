@@ -31,6 +31,30 @@ pub struct Git2Repository {
     pub(crate) keys_of_client: Vec<PathBuf>,
 }
 
+cfg_if::cfg_if! {
+    if #[cfg(test)] {
+        /// In every test a piece of work that begins another one fails: a program's guard
+        /// would wait for itself there.
+        fn usual_finish() -> Option<Finish> {
+            let at_work = std::sync::Mutex::new(std::collections::HashSet::new());
+            Some(std::sync::Arc::new(move |work: &mut dyn FnMut()| {
+                let thread = std::thread::current().id();
+                let first = at_work.lock().unwrap().insert(thread);
+                assert!(first, "a piece of work to finish has begun another one");
+                let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work));
+                at_work.lock().unwrap().remove(&thread);
+                if let Err(panic) = done {
+                    std::panic::resume_unwind(panic);
+                }
+            }))
+        }
+    } else {
+        fn usual_finish() -> Option<Finish> {
+            None
+        }
+    }
+}
+
 /// Compatibility name for existing callers.
 pub type Git2Backend = Git2Repository;
 
@@ -66,7 +90,7 @@ impl Git2Backend {
             called: crate::git::called_name::CalledName::of_this_process(),
             programs: Default::default(),
             end_process: None,
-            finish: None,
+            finish: usual_finish(),
             connector: None,
             per_host: NonZeroUsize::new(crate::operation::DEFAULT_MAX_PER_HOST),
             home: None,
@@ -99,9 +123,10 @@ impl Git2Backend {
     }
 
     /// The same backend, for a program that signals end. It calls `run` with the work of
-    /// each commit or tag that it makes without `git`, and with the writing of an index for
-    /// `add`. They leave lock files if the process ends in them. `run` is to call it once, and to put off the end of the process until it
-    /// returns. The work is short, and waits for nobody.
+    /// each commit or tag that it makes without `git`, and with each that writes an index, a
+    /// working tree or a branch. They leave lock files if the process ends in them. `run` is to
+    /// call it once, and to put off the end of the process until it returns. Several threads may
+    /// do so at once. The work is in one repository, and waits for nobody.
     pub fn finishing_with(self, run: impl Fn(&mut dyn FnMut()) + Send + Sync + 'static) -> Self {
         Self {
             finish: Some(std::sync::Arc::new(run)),
