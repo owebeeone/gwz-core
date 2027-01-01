@@ -83,7 +83,7 @@ pub(crate) use normalize_path::*;
 pub(crate) use pathspec_routing::*;
 pub use pull_head_member_preflight::*;
 pub use push_member::*;
-pub use remote_method::{RemoteMethod, read_answer};
+pub use remote_method::{RemoteMethod, read_answer, was_cancelled};
 pub(crate) use stage_routing::*;
 pub(crate) use stage_workspace_git_metadata::*;
 pub(crate) use sync_workspace_boundary::*;

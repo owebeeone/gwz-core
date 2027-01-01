@@ -1,6 +1,9 @@
 //! One resolver for invocation and repository-local SSH identity selection.
 
+use super::server::redirects;
+use crate::git::remote::proxy::ProxySettings;
 use crate::model::{ErrorCode, ModelError, ModelResult};
+use gwz_connect::Choice;
 use gwz_git_url::{Kind, Platform, Problem};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -186,6 +189,43 @@ pub(crate) fn for_remote(
         return Ok(identity);
     }
     resolve_remote(backend, repo, remote, url)
+}
+
+/// What the settings say for a connector, as they were when they were read.
+pub(crate) struct Network {
+    proxies: ProxySettings,
+    redirects: gwz_connect::Redirects,
+}
+
+impl Network {
+    pub(crate) fn read(config: &git2::Config) -> Result<Self, git2::Error> {
+        Ok(Self {
+            proxies: ProxySettings::read(config)?,
+            redirects: redirects(config)?,
+        })
+    }
+
+    /// What a connector is told about `url`, the address of `remote` in `repo` or in a
+    /// repository that is about to be cloned; or why the settings cannot be used.
+    pub(crate) fn choice(
+        &self,
+        backend: &super::super::Git2Backend,
+        repo: Option<&git2::Repository>,
+        remote: &str,
+        url: &str,
+    ) -> Result<Choice, String> {
+        let identity =
+            for_remote(backend, repo, Some(remote), url).map_err(|error| error.message)?;
+        let proxy = self.proxies.choose(remote, url);
+        Ok(Choice {
+            identity: identity.map(|identity| identity.path),
+            per_host: backend.per_host,
+            proxy: proxy
+                .map_err(|failure| failure.to_string())?
+                .map(|(_, proxy)| proxy),
+            redirects: self.redirects,
+        })
+    }
 }
 
 fn resolve_remote(

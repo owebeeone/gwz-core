@@ -10,12 +10,61 @@ use gwz_connect::{Failure, FailureKind, NameAlone, RefusedSession, SignInRules};
 
 const REFUSED_SESSION: &str = "https.refusedWindowsSession";
 const NAME_ALONE: &str = "https.nameWithoutPassword";
+const PROCESS: &str = "core.process";
+const CLONE_HOSTS: &str = "core.cloneHosts";
+
+/// Where the core of GWZ runs, which works on repositories and holds no credential.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CoreProcess {
+    /// In the process of the program that the user started.
+    #[default]
+    Inside,
+    /// In a process of its own, for the commands that reach remotes.
+    Child,
+}
+
+/// The hosts that a core in a process of its own may reach for a new repository.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CloneHosts {
+    /// Those of an address that the command or the workspace already names.
+    #[default]
+    SameHost,
+    /// Any that a workspace names which is only being cloned.
+    Any,
+}
 
 /// What the user has settled about signing in over HTTPS. Where there is no such file yet, one
 /// is written that says what holds. If that cannot be done, or there is no home folder, or
 /// one that this user may not look into, the same holds without a file.
 pub fn sign_in_rules(home: Option<&Path>) -> Result<SignInRules, Failure> {
     let usual = SignInRules::default();
+    Ok(SignInRules {
+        refused_session: setting(
+            home,
+            REFUSED_SESSION,
+            usual.refused_session,
+            &REFUSED_SESSIONS,
+        )?,
+        name_alone: setting(home, NAME_ALONE, usual.name_alone, &NAMES_ALONE)?,
+    })
+}
+
+/// What the user has settled about a core in a process of its own, in the same file.
+pub fn core_process(home: Option<&Path>) -> Result<(CoreProcess, CloneHosts), Failure> {
+    let (process, hosts) = Default::default();
+    Ok((
+        setting(home, PROCESS, process, &PROCESSES)?,
+        setting(home, CLONE_HOSTS, hosts, &HOSTS)?,
+    ))
+}
+
+/// The value of `key` in the user's file, or `usual`.
+fn setting<T: Copy>(
+    home: Option<&Path>,
+    key: &str,
+    usual: T,
+    words: &[(&str, T); 2],
+) -> Result<T, Failure> {
     // A home that is not absolute would be a folder of whatever workspace this runs in.
     let Some(home) = home.filter(|home| home.is_absolute()) else {
         return Ok(usual);
@@ -28,7 +77,7 @@ pub fn sign_in_rules(home: Option<&Path>) -> Result<SignInRules, Failure> {
         // Another gwz may write the same at the same time; the file that is there stays.
         let _ = fs::create_dir(&folder);
         let new = OpenOptions::new().write(true).create_new(true).open(&file);
-        let _ = new.and_then(|mut new| new.write_all(text(usual).as_bytes()));
+        let _ = new.and_then(|mut new| new.write_all(text(SignInRules::default()).as_bytes()));
     }
     let unread = |error| {
         let text = format!("~/.gwz.conf/config cannot be read: {error}");
@@ -49,22 +98,7 @@ pub fn sign_in_rules(home: Option<&Path>) -> Result<SignInRules, Failure> {
     fs::metadata(&file).map_err(unread)?;
     let unusable = |error| unusable(error, home);
     let config = git2::Config::open(&file).map_err(unusable)?;
-    Ok(SignInRules {
-        refused_session: one_of(
-            &config,
-            REFUSED_SESSION,
-            usual.refused_session,
-            &REFUSED_SESSIONS,
-            unusable,
-        )?,
-        name_alone: one_of(
-            &config,
-            NAME_ALONE,
-            usual.name_alone,
-            &NAMES_ALONE,
-            unusable,
-        )?,
-    })
+    one_of(&config, key, usual, words, unusable)
 }
 
 const REFUSED_SESSIONS: [(&str, RefusedSession); 2] = [
@@ -73,6 +107,12 @@ const REFUSED_SESSIONS: [(&str, RefusedSession); 2] = [
 ];
 const NAMES_ALONE: [(&str, NameAlone); 2] =
     [("try", NameAlone::Try), ("askHelper", NameAlone::AskHelper)];
+const PROCESSES: [(&str, CoreProcess); 2] = [
+    ("inside", CoreProcess::Inside),
+    ("child", CoreProcess::Child),
+];
+const HOSTS: [(&str, CloneHosts); 2] =
+    [("sameHost", CloneHosts::SameHost), ("any", CloneHosts::Any)];
 
 /// The library names the file with its folder, which has the user's name in it.
 fn unusable(error: git2::Error, home: &Path) -> Failure {
@@ -116,6 +156,8 @@ fn word<T: PartialEq>(meaning: T, words: &[(&'static str, T)]) -> &'static str {
 fn text(rules: SignInRules) -> String {
     let refused_session = word(rules.refused_session, &REFUSED_SESSIONS);
     let name_alone = word(rules.name_alone, &NAMES_ALONE);
+    let process = word(CoreProcess::default(), &PROCESSES);
+    let hosts = word(CloneHosts::default(), &HOSTS);
     format!(
         "\
 # Your settings for gwz and gwz-py. gwz wrote this file because there was none, and does not
@@ -135,6 +177,18 @@ fn text(rules: SignInRules) -> String {
 \t#              that way. A server may count it as a failed sign-in.
 \t#   askHelper  ask the Git credential helper for the password at once
 \tnameWithoutPassword = {name_alone}
+
+[core]
+\t# Where the part of gwz runs that works on your repositories and has no credentials, for
+\t# commands that reach remotes.
+\t#   inside  in the same process, which starts faster
+\t#   child   in a process of its own, which gets only what the command needs from remotes
+\tprocess = {process}
+
+\t# With process = child: where new repositories may be cloned from.
+\t#   sameHost  hosts of an address that you or the workspace have named before
+\t#   any       any host that the workspace names, also one that is only being cloned
+\tcloneHosts = {hosts}
 "
     )
 }

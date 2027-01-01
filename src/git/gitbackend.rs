@@ -52,7 +52,7 @@ cfg_if::cfg_if! {
     }
 }
 pub use transport_observations::TransportObservations;
-pub(crate) use transport_support::identity::has_options as has_transport_options;
+pub(crate) use transport_support::identity::{Network, has_options as has_transport_options};
 pub use transport_support::{
     DEFAULT_SERVER_TIMEOUT_MS, configure_server_timeout_ms, server_silence, set_server_timeout_ms,
 };

@@ -82,8 +82,8 @@ pub(crate) fn served_by_local_transport(url: &str) -> bool {
 
 /// As libgit2 reads the setting (`remote.c`, `lookup_redirect_config`). A value that it
 /// cannot read is a no.
-fn redirects(repo: &git2::Repository) -> Result<Redirects, git2::Error> {
-    let follow = match repo.config()?.get_string("http.followRedirects") {
+pub(crate) fn redirects(config: &git2::Config) -> Result<Redirects, git2::Error> {
+    let follow = match config.get_string("http.followRedirects") {
         Ok(value) if value.eq_ignore_ascii_case("initial") => true,
         Ok(value) => git2::Config::parse_bool(value).unwrap_or(false),
         Err(error) if error.code() == git2::ErrorCode::NotFound => true,
@@ -166,8 +166,9 @@ impl Server {
 
     /// Takes the address that libgit2 will contact for `repo`, or refuses it.
     fn set(&self, repo: &git2::Repository, url: &str) -> Result<(), git2::Error> {
-        self.redirects.set(redirects(repo)?);
-        self.read_proxies(&repo.config()?)?;
+        let config = repo.config()?;
+        self.redirects.set(redirects(&config)?);
+        self.read_proxies(&config)?;
         let address = parse(url, Platform::native());
         self.serve(&address);
         if self.served.get().is_none()

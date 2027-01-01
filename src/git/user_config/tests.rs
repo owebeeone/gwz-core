@@ -141,3 +141,29 @@ cfg_if::cfg_if! {
         }
     }
 }
+
+#[test]
+fn a_process_of_its_own_for_the_core_is_a_setting_of_the_same_file() {
+    let usual = (CoreProcess::Inside, CloneHosts::SameHost);
+    let (empty, file) = home(None);
+    assert_eq!(core_process(Some(empty.path())).unwrap(), usual);
+    let written = fs::read_to_string(&file).unwrap();
+    assert!(written.contains("\tprocess = inside\n"), "{written}");
+    assert!(written.contains("\tcloneHosts = sameHost\n"), "{written}");
+    assert_eq!(core_process(Some(empty.path())).unwrap(), usual);
+
+    // As gwz 1.2.0 wrote it, or anybody else.
+    for (config, expected) in [
+        ("[https]\n\tnameWithoutPassword = try\n", usual),
+        (
+            "[core]\n\tprocess = child\n\tcloneHosts = ANY\n",
+            (CoreProcess::Child, CloneHosts::Any),
+        ),
+    ] {
+        let (home, _) = home(Some(config));
+        assert_eq!(core_process(Some(home.path())).unwrap(), expected);
+    }
+    let (home, _) = home(Some("[core]\n\tprocess = two\n"));
+    let failure = core_process(Some(home.path())).unwrap_err().to_string();
+    assert!(failure.contains("has to be inside or child"), "{failure}");
+}

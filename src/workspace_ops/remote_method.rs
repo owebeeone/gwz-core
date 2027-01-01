@@ -1,6 +1,8 @@
 //! The methods that may reach remotes, by name, with their messages as bytes: for a core
 //! that runs in a process of its own. Every other method works on this machine alone.
 
+mod admission;
+
 use gwz_connect::CallContext;
 
 use super::*;
@@ -101,15 +103,24 @@ impl RemoteMethod {
         operation_id: &str,
         events: &dyn EventSink,
     ) -> Vec<u8> {
-        let answer = match self.respond(backend, call, operation_id, events) {
-            Ok(response) => vec![(1, response)],
-            Err(error) => {
-                let meta = error.response_meta.as_ref();
-                let meta = meta.map_or(Cbor::Null, |meta| meta.to_cbor());
-                vec![(2, crate::GwzError::from(&error).to_cbor()), (3, meta)]
-            }
-        };
-        encode(&Cbor::Map(answer))
+        let response = self.respond(backend, call, operation_id, events);
+        written(response, call)
+    }
+
+    /// The same for a request that came as a message. One that is no request of these
+    /// methods is answered with a failure.
+    pub fn run_message(
+        name: &str,
+        request: &[u8],
+        backend: &crate::git::Git2Backend,
+        call: &CallContext,
+        operation_id: &str,
+        events: &dyn EventSink,
+    ) -> Vec<u8> {
+        match Self::from_message(name, request) {
+            Ok(method) => method.run(backend, call, operation_id, events),
+            Err(error) => written(Err(error), call),
+        }
     }
 
     fn respond(
@@ -151,6 +162,26 @@ impl RemoteMethod {
             }
         })
     }
+}
+
+fn written(response: ModelResult<Cbor>, call: &CallContext) -> Vec<u8> {
+    let mut answer = match response {
+        Ok(response) => vec![(1, response)],
+        Err(error) => {
+            let meta = error.response_meta.as_ref();
+            let meta = meta.map_or(Cbor::Null, |meta| meta.to_cbor());
+            vec![(2, crate::GwzError::from(&error).to_cbor()), (3, meta)]
+        }
+    };
+    answer.push((4, Cbor::Bool(call.cancel().is_cancelled())));
+    encode(&Cbor::Map(answer))
+}
+
+/// Whether the call that this is the answer of was cancelled before its end. A Ctrl-C that
+/// went to a program with the terminal cancels it where that program was started.
+pub fn was_cancelled(answer: &[u8]) -> bool {
+    let answer = try_decode(answer);
+    answer.is_ok_and(|answer| matches!(answer.try_get(4), Ok(Cbor::Bool(true))))
 }
 
 /// Reads what [`RemoteMethod::run`] gave. `response` is the `from_cbor` of the method's

@@ -18,8 +18,8 @@ fn from(directory: &std::path::Path) -> crate::RequestMeta {
 
 fn run(method: &RemoteMethod) -> Vec<u8> {
     let (name, request) = method.to_message();
-    let method = RemoteMethod::from_message(name, &request).unwrap();
-    method.run(&Git2Backend::new(), &call(), "op_there", &NullSink)
+    let (backend, call) = (Git2Backend::new(), call());
+    RemoteMethod::run_message(name, &request, &backend, &call, "op_there", &NullSink)
 }
 
 /// Each method's name and request come back as the same method. In a folder without a
@@ -141,4 +141,14 @@ fn what_is_no_message_is_refused() {
         let error = read_answer(bytes, |_| Ok(())).unwrap_err();
         assert_eq!(error.code, ErrorCode::InternalError);
     }
+}
+
+#[test]
+fn an_answer_says_whether_the_call_was_cancelled() {
+    let (backend, call) = (Git2Backend::new(), call());
+    let answer = || RemoteMethod::run_message("x", b"", &backend, &call, "op", &NullSink);
+    assert!(!was_cancelled(&answer()));
+    call.cancel().cancel();
+    assert!(was_cancelled(&answer()));
+    assert!(!was_cancelled(b""));
 }
