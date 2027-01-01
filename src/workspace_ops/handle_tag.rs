@@ -3,7 +3,8 @@ use std::path::PathBuf;
 
 use crate::artifact;
 use crate::git::{
-    CallContext, GitBackend, GitPreparedPush, MergeAuthorityBackend, RemoteGit, check, hear, listed,
+    CallContext, GitBackend, GitPreparedPush, MergeAuthorityBackend, Recording, RemoteGit, check,
+    hear, listed, named,
 };
 use crate::model::{ErrorCode, ModelError, ModelResult};
 use crate::operation::{OpenMergeCommand, OperationRequest};
@@ -69,7 +70,8 @@ where
     let backend = scoped_backend.as_ref().unwrap_or(backend);
     let error_context = context.clone();
     let mut done = Vec::new();
-    let label = match request.op {
+    let op = request.op;
+    let label = match op {
         crate::TagOp::Create => "Already tagged",
         crate::TagOp::Delete => "Already deleted in",
         crate::TagOp::List => "Already listed",
@@ -243,24 +245,31 @@ where
                 if dry_run {
                     return ok_envelope(context);
                 }
+                let message = request.message.as_deref();
+                let signed = request.signed.unwrap_or(false);
+                let mut untagged = Vec::new();
                 for repo in &repos {
-                    check(call)?;
                     // Tag a repo only if it has a commit (skip unborn) and does not already carry the
                     // tag — keeping create idempotent and symmetric with delete/push.
                     if backend.is_repository(repo)?
                         && backend.head(repo)?.commit.is_some()
                         && !backend.tag_list(repo)?.contains(&git_name)
                     {
-                        backend
-                            .tag_create(
-                                repo,
-                                &git_name,
-                                request.message.as_deref(),
-                                request.signed.unwrap_or(false),
-                            )
-                            .map_err(tag_error)?;
-                        done.push(fan_out::name(&root, repo));
+                        let work = Recording::TagCreate {
+                            name: &git_name,
+                            message,
+                            signed,
+                        };
+                        backend.check_program(repo, work).map_err(tag_error)?;
+                        untagged.push(repo);
                     }
+                }
+                for repo in untagged {
+                    check(call)?;
+                    backend
+                        .tag_create(repo, &git_name, message, signed)
+                        .map_err(tag_error)?;
+                    done.push(fan_out::name(&root, repo));
                 }
                 ok_envelope(context)
             }
@@ -288,14 +297,20 @@ where
                         ok_envelope(context)
                     }
                     None => {
+                        let mut tagged = Vec::new();
                         for repo in &repos {
-                            check(call)?;
                             if backend.is_repository(repo)?
                                 && backend.tag_list(repo)?.contains(&git_name)
                             {
-                                backend.tag_delete(repo, &git_name).map_err(tag_error)?;
-                                done.push(fan_out::name(&root, repo));
+                                let work = Recording::TagDelete { name: &git_name };
+                                backend.check_program(repo, work).map_err(tag_error)?;
+                                tagged.push(repo);
                             }
+                        }
+                        for repo in tagged {
+                            check(call)?;
+                            backend.tag_delete(repo, &git_name).map_err(tag_error)?;
+                            done.push(fan_out::name(&root, repo));
                         }
                         ok_envelope(context)
                     }
@@ -410,7 +425,10 @@ where
         }
     })();
     result
-        .map_err(|error| listed(error, label, &done))
+        .map_err(|error| match op {
+            crate::TagOp::Create | crate::TagOp::Delete => named(error, label, &done),
+            _ => listed(error, label, &done),
+        })
         .map_err(|error| super::publication::attach_transport_error(backend, error, &error_context))
         .map(|mut response| {
             super::publication::attach_transport(backend, &mut response.response);

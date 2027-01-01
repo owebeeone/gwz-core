@@ -906,6 +906,11 @@ pub trait GitRepository {
     ) -> ModelResult<GitStageResult> {
         self.stage_paths(path, pathspecs)
     }
+    /// Fails if only the program `git` can do this in the repository at `path`, and there is
+    /// none. A command for several repositories asks for all before it changes the first.
+    fn check_program(&self, _path: &Path, _work: Recording<'_>) -> ModelResult<()> {
+        Ok(())
+    }
     /// Commit staged changes (or, with `all`, stage tracked modifications first —
     /// `git commit -a`) via the `git` CLI, so hooks, signing, and committer config are
     /// honored (AD1 per-primitive CLI fallback — libgit2's commit bypasses all of them).
@@ -973,6 +978,21 @@ pub trait GitRepository {
     fn tag_list(&self, path: &Path) -> ModelResult<Vec<String>>;
     /// Delete tag `name`. Self-verifies it no longer exists before returning.
     fn tag_delete(&self, path: &Path, name: &str) -> ModelResult<()>;
+}
+
+/// What a command is about to record, for [`GitBackend::check_program`].
+#[derive(Clone, Copy, Debug)]
+pub enum Recording<'a> {
+    /// [`GitBackend::commit`].
+    Commit { message: &'a str, all: bool },
+    /// [`GitBackend::tag_create`].
+    TagCreate {
+        name: &'a str,
+        message: Option<&'a str>,
+        signed: bool,
+    },
+    /// [`GitBackend::tag_delete`].
+    TagDelete { name: &'a str },
 }
 
 fn unsupported_backend<T>(method: &str) -> ModelResult<T> {

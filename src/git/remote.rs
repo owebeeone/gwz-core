@@ -13,7 +13,7 @@ pub(in crate::git) mod proxy;
 mod stop;
 pub(in crate::git) mod subtransport;
 
-pub(crate) use stop::{check, hear, listed};
+pub(crate) use stop::{check, hear, listed, named};
 
 /// Every Git operation that contacts a remote. Each belongs to the operation
 /// that `call` stands for. It fails with `Cancelled` when that is cancelled

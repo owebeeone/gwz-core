@@ -234,6 +234,32 @@ fn gits_special_forms_are_asked_of_git_in_growing_portions() {
 }
 
 #[test]
+fn replaced_commits_are_asked_of_git() {
+    let folder = tempfile::tempdir().unwrap();
+    let repository = Repository::init(folder.path()).unwrap();
+    let mut made: Vec<(Oid, [u8; 6])> = Vec::new();
+    for number in 0..7_u8 {
+        let files = [number + 1; 6];
+        let parents: Vec<_> = made.last().copied().into_iter().collect();
+        let when = i64::from(number);
+        let id = commit(&repository, when, 1_000 + when, files, &parents);
+        made.push((id, files));
+    }
+    // As `git replace --graft`: the second last now has the third as its parent.
+    let grafted = commit(&repository, 5, 1_005, made[5].1, &[made[2]]);
+    let name = format!("refs/replace/{}", made[5].0);
+    repository.reference(&name, grafted, false, "").unwrap();
+    let plan = WalkPlan {
+        pushes: vec![made[6].0],
+        hides: Vec::new(),
+    };
+    let paths = strings(&["a"]);
+    let ours = of_gwz(PathHistory::open(&repository, &plan, &paths, false).unwrap());
+    assert_eq!(ours, of_git(folder.path(), &plan, &paths, false));
+    assert_eq!(ours.len(), 5);
+}
+
+#[test]
 fn a_submodule_and_a_link_are_contents_as_files_are() {
     let folder = tempfile::tempdir().unwrap();
     let repository = Repository::init(folder.path()).unwrap();

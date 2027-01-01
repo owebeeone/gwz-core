@@ -18,7 +18,7 @@ pub use gitbackend::*;
 pub use gwz_connect::{CallContext, Cancel};
 pub use programs::{OUTPUT_LIMIT, SharedTerminal};
 pub use remote::RemoteGit;
-pub(crate) use remote::{check, hear, listed};
+pub(crate) use remote::{check, hear, listed, named};
 pub use url_scheme::*;
 pub use user_config::{CloneHosts, CoreProcess, core_process, sign_in_rules};
 pub(crate) use verify_checkout_state::*;

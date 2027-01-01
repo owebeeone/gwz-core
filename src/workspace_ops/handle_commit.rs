@@ -6,7 +6,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use sha2::{Digest, Sha256};
 
 use crate::artifact::{self, ManifestArtifact, ResolvedMemberArtifact};
-use crate::git::{GitBackend, GitHeadState, MergeAuthorityBackend};
+use crate::git::{GitBackend, GitHeadState, MergeAuthorityBackend, Recording};
 use crate::model::{ErrorCode, ModelError, ModelResult};
 use crate::operation::{OpenMergeCommand, OperationRequest};
 
@@ -231,6 +231,19 @@ where
         .as_ref()
         .map(|marker| marker.commit_message(&request.message))
         .unwrap_or_else(|| request.message.clone());
+
+    // What needs the program git fails before the first commit if there is none.
+    let paths = manifest.members.iter().filter_map(|member| {
+        let chosen = members_to_commit.contains(&member.id);
+        chosen.then(|| root.join(&member.path))
+    });
+    for path in paths.chain(commit_root.then(|| root.clone())) {
+        let work = Recording::Commit {
+            message: &commit_message,
+            all,
+        };
+        backend.check_program(&path, work)?;
+    }
 
     // Commit members first; skip any with nothing to commit (never an empty commit).
     let mut committed_members = Vec::new();

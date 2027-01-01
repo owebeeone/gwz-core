@@ -3,7 +3,7 @@
 //! Git leaves out a commit that has the same content in these paths as a parent, and then
 //! follows only that parent ("history simplification" in git-rev-list(1)). For plain paths
 //! this walks the history itself. For Git's special forms (`*.rs`, `:(exclude)`) it asks
-//! `git rev-list`.
+//! `git rev-list`, and so it does in a repository with replaced objects.
 
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, VecDeque};
@@ -30,8 +30,10 @@ impl<'repo> PathHistory<'repo> {
     ) -> Result<Self, String> {
         let plain: Option<Vec<_>> = pathspecs.iter().map(|spec| PlainPath::of(spec)).collect();
         // With this variable Git compares names without regard to case.
-        let Some(paths) = plain.filter(|_| std::env::var_os("GIT_ICASE_PATHSPECS").is_none())
-        else {
+        let plain = plain.filter(|_| std::env::var_os("GIT_ICASE_PATHSPECS").is_none());
+        let replaced = has_replacements(repository)
+            .map_err(|error| format!("could not read the references: {}", error.message()))?;
+        let Some(paths) = plain.filter(|_| !replaced) else {
             return Ok(Self::RevList(RevList {
                 repository,
                 plan: plan.clone(),
@@ -55,6 +57,13 @@ impl<'repo> PathHistory<'repo> {
             Self::RevList(list) => list.next(),
         }
     }
+}
+
+/// Whether `git replace` was used. `git rev-list` then goes by other parents and trees than
+/// those that the commits have.
+fn has_replacements(repository: &Repository) -> Result<bool, git2::Error> {
+    let mut replacements = repository.references_glob("refs/replace/*")?;
+    Ok(replacements.names().next().is_some())
 }
 
 /// A path that means to Git just the file or folder of that name.

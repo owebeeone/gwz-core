@@ -23,8 +23,17 @@ pub(crate) fn hear(call: &CallContext) -> CancelGuard {
 }
 
 /// `error`, naming under `label` what a cancelled operation had already done.
-pub(crate) fn listed(mut error: ModelError, label: &str, done: &[String]) -> ModelError {
-    if error.code == ErrorCode::Cancelled && !done.is_empty() {
+pub(crate) fn listed(error: ModelError, label: &str, done: &[String]) -> ModelError {
+    if error.code == ErrorCode::Cancelled {
+        named(error, label, done)
+    } else {
+        error
+    }
+}
+
+/// `error`, naming under `label` what the operation had already done.
+pub(crate) fn named(mut error: ModelError, label: &str, done: &[String]) -> ModelError {
+    if !done.is_empty() {
         error.message += &format!("\n{label}: {}.", done.join(", "));
     }
     error

@@ -67,13 +67,25 @@ impl Programs {
         };
         result.map_err(|error| match &error {
             ProcessError::NotStarted { source, .. } if source.kind() == ErrorKind::NotFound => {
-                ModelError::new(
-                    ErrorCode::GitCommandFailed,
-                    format!("{name} needs the program git, which was not found: {why}"),
-                )
+                missing(name, why)
             }
             _ => self.failed(name, &error),
         })
+    }
+
+    /// Whether `git` can be started. The search path mostly tells it, without a start; the
+    /// system may look in other places too.
+    pub(crate) fn git_is_there(&self) -> bool {
+        let program = if cfg!(windows) { "git.exe" } else { "git" };
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        if std::env::split_paths(&path).any(|folder| folder.join(program).is_file()) {
+            return true;
+        }
+        let started = Program::new("git").arg("--version");
+        !matches!(
+            started.run(&self.call(), OUTPUT_LIMIT),
+            Err(ProcessError::NotStarted { source, .. }) if source.kind() == ErrorKind::NotFound
+        )
     }
 
     /// Fails if the operation has been cancelled.
@@ -113,6 +125,14 @@ impl Programs {
             ),
         }
     }
+}
+
+/// The error of work that only `git` can do, where there is none.
+pub(crate) fn missing(name: &str, why: &str) -> ModelError {
+    ModelError::new(
+        ErrorCode::GitCommandFailed,
+        format!("{name} needs the program git, which was not found: {why}"),
+    )
 }
 
 /// The system's own reason where there is one, for a text that names the program.

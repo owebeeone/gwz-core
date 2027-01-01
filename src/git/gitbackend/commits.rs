@@ -3,10 +3,11 @@
 
 use std::path::{Path, PathBuf};
 
-use gwz_git::native_commit::{self, Answer};
+use gwz_git::native_commit::{self, Answer, Request};
 use gwz_process::Program;
 
-use super::{Git2Backend, GitBackend as _, GitCommitResult, GitTagResult};
+use super::{Git2Backend, GitBackend as _, GitCommitResult, GitTagResult, Recording};
+use crate::git::programs;
 use crate::git::user_config::{Commits, commits};
 use crate::model::{ErrorCode, ModelError, ModelResult};
 
@@ -17,15 +18,55 @@ enum Tried<T> {
     NeedsGit(String),
 }
 
+const COMMIT: &str = "git commit";
+const TAG: &str = "git tag";
+const TAG_DELETE: &str = "git tag -d";
+const ASKED_ALL: &str = "only git does commit -a";
+const ASKED_SIGNED: &str = "a signature was asked for";
+
+pub(super) fn check_program(
+    backend: &Git2Backend,
+    path: &Path,
+    work: Recording<'_>,
+) -> ModelResult<()> {
+    let (name, asked, request) = match work {
+        Recording::Commit { message, all } => (
+            COMMIT,
+            all.then_some(ASKED_ALL),
+            Request::Commit { message },
+        ),
+        Recording::TagCreate {
+            name,
+            message,
+            signed,
+        } => {
+            let request = Request::TagCreate { name, message };
+            (TAG, signed.then_some(ASKED_SIGNED), request)
+        }
+        Recording::TagDelete { name } => (TAG_DELETE, None, Request::TagDelete { name }),
+    };
+    let called = called(backend, path);
+    let tried = tried(backend, path, name, asked, || {
+        let reason = native_commit::needs_git(&backend.environment, &called, request);
+        Ok(reason.map_or(Answer::Done(()), Answer::NeedsGit))
+    })?;
+    match tried {
+        Tried::NeedsGit(why) if !backend.programs.git_is_there() => {
+            Err(programs::missing(name, &why))
+        }
+        _ => Ok(()),
+    }
+}
+
 pub(super) fn commit(
     backend: &Git2Backend,
     path: &Path,
     message: &str,
     all: bool,
 ) -> ModelResult<GitCommitResult> {
-    let asked = all.then_some("only git does commit -a");
+    let asked = all.then_some(ASKED_ALL);
     let called = called(backend, path);
-    let tried = tried(backend, path, "git commit", asked, || {
+    let tried = tried(backend, path, COMMIT, asked, || {
         native_commit::commit(&backend.environment, &called, message)
     })?;
     let why = match tried {
@@ -42,7 +83,7 @@ pub(super) fn commit(
         .args(all.then_some("-a"))
         .arg("-m")
         .arg(message);
-    run(backend, "git commit", command, &why, true)?;
+    run(backend, COMMIT, command, &why, true)?;
     // HEAD is read again: it has to be a new commit.
     let after = backend.head(path)?.commit;
     let after = after.ok_or_else(|| failed("HEAD is unborn after commit"))?;
@@ -59,9 +100,9 @@ pub(super) fn tag_create(
     message: Option<&str>,
     signed: bool,
 ) -> ModelResult<GitTagResult> {
-    let asked = signed.then_some("a signature was asked for");
+    let asked = signed.then_some(ASKED_SIGNED);
     let called = called(backend, path);
-    let tried = tried(backend, path, "git tag", asked, || {
+    let tried = tried(backend, path, TAG, asked, || {
         native_commit::tag_create(&backend.environment, &called, name, message)
     })?;
     let why = match tried {
@@ -82,7 +123,7 @@ pub(super) fn tag_create(
     if let Some(message) = message {
         command = command.arg("-m").arg(message);
     }
-    run(backend, "git tag", command.arg(name), &why, true)?;
+    run(backend, TAG, command.arg(name), &why, true)?;
     // The tag is read again, and has to lead to a commit.
     if !backend.tag_list(path)?.iter().any(|tag| tag == name) {
         return Err(failed(format!("tag '{name}' missing after creation")));
@@ -96,7 +137,7 @@ pub(super) fn tag_create(
 
 pub(super) fn tag_delete(backend: &Git2Backend, path: &Path, name: &str) -> ModelResult<()> {
     let called = called(backend, path);
-    let tried = tried(backend, path, "git tag -d", None, || {
+    let tried = tried(backend, path, TAG_DELETE, None, || {
         native_commit::tag_delete(&backend.environment, &called, name)
     })?;
     let why = match tried {
@@ -104,7 +145,7 @@ pub(super) fn tag_delete(backend: &Git2Backend, path: &Path, name: &str) -> Mode
         Tried::NeedsGit(why) => why,
     };
     let command = git(path, &called).arg("tag").arg("-d").arg(name);
-    run(backend, "git tag -d", command, &why, false)?;
+    run(backend, TAG_DELETE, command, &why, false)?;
     if backend.tag_list(path)?.iter().any(|tag| tag == name) {
         return Err(failed(format!("tag '{name}' still present after delete")));
     }

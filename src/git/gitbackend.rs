@@ -332,6 +332,7 @@ impl GitBackend for Git2Backend {
     delegate!(prepare_merge_resolution_checked(path: &Path, target_branch: &str, expected_before: &str, expected_merge_head: &str, attribution: Option<&crate::model::OperationAttribution>,) -> ModelResult<GitPreparedCommit> => merge_recovery::prepare_merge_resolution_checked);
     delegate!(validate_prepared_merge_resolution_state(path: &Path, target_branch: &str, expected_before: &str, expected_merge_head: &str, prepared: &GitPreparedCommit,) -> ModelResult<()> => merge_recovery::validate_prepared_merge_resolution_state);
     delegate!(commit_prepared_merge_resolution_checked(path: &Path, target_branch: &str, expected_before: &str, expected_merge_head: &str, message: &str, prepared: &GitPreparedCommit,) -> ModelResult<GitCommitResult> => merge_recovery::commit_prepared_merge_resolution_checked);
+    delegate!(check_program(path: &Path, work: Recording<'_>) -> ModelResult<()> => commits::check_program);
     delegate!(tag_create(path: &Path, name: &str, message: Option<&str>, signed: bool,) -> ModelResult<GitTagResult> => commits::tag_create);
     delegate!(tag_list(path: &Path) -> ModelResult<Vec<String>> => reads::tag_list);
     delegate!(tag_delete(path: &Path, name: &str) -> ModelResult<()> => commits::tag_delete);
