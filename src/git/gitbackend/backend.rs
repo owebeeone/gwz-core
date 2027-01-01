@@ -99,8 +99,8 @@ impl Git2Backend {
     }
 
     /// The same backend, for a program that signals end. It calls `run` with the work of
-    /// each commit or tag that it makes without `git`, which leaves lock files if the process
-    /// ends in it. `run` is to call it once, and to put off the end of the process until it
+    /// each commit or tag that it makes without `git`, and with the writing of an index for
+    /// `add`. They leave lock files if the process ends in them. `run` is to call it once, and to put off the end of the process until it
     /// returns. The work is short, and waits for nobody.
     pub fn finishing_with(self, run: impl Fn(&mut dyn FnMut()) + Send + Sync + 'static) -> Self {
         Self {
@@ -109,9 +109,15 @@ impl Git2Backend {
         }
     }
 
-    /// See [`Self::finishing_with`]. A cancel during the work does not end it either.
+    /// As [`Self::unbroken`], and a cancel during the work is for the operation to act on,
+    /// which looks at it before it begins the next.
     pub(crate) fn finished<T>(&self, work: impl FnOnce() -> T) -> T {
         let _heard = self.programs.hears_cancel();
+        self.unbroken(work)
+    }
+
+    /// Does `work`, in which the process is not to end. See [`Self::finishing_with`].
+    pub(crate) fn unbroken<T>(&self, work: impl FnOnce() -> T) -> T {
         let Some(finish) = &self.finish else {
             return work();
         };

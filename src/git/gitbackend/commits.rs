@@ -45,6 +45,11 @@ pub(super) fn check_program(
         Recording::TagDelete { name } => (TAG_DELETE, None, Request::TagDelete { name }),
     };
     let called = called(backend, path);
+    if let Request::Commit { .. } = request {
+        // That stops Git as well.
+        let free = native_commit::index_is_free(&called);
+        free.map_err(|error| failed(format!("{name} failed: {error}")))?;
+    }
     let tried = tried(backend, path, name, asked, || {
         native_commit::ask(&backend.environment, &called, request)
     })?;

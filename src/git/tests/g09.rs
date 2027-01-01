@@ -131,3 +131,28 @@ fn tag_fetch_brings_remote_tags_local() {
         "remote tag fetched into the local repo"
     );
 }
+
+/// The work that leaves a lock file if the process ends in it is given to the program.
+#[test]
+fn a_commit_a_tag_and_the_writing_of_an_index_are_work_to_finish() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let temp = TempDir::new("finishing");
+    let (repo, _) = repo_with_commit(&temp, &Git2Backend::new());
+    let times = std::sync::Arc::new(AtomicUsize::new(0));
+    let (lock, count) = (repo.join(".git/index.lock"), times.clone());
+    let backend = Git2Backend::new().finishing_with(move |work| {
+        assert!(!lock.exists());
+        work();
+        assert!(!lock.exists());
+        count.fetch_add(1, Ordering::SeqCst);
+    });
+    std::fs::write(repo.join("more"), "more").unwrap();
+    backend.stage_paths(&repo, &["more"]).unwrap();
+    assert_eq!(times.load(Ordering::SeqCst), 1);
+    backend.commit(&repo, "more", false).unwrap();
+    assert_eq!(times.load(Ordering::SeqCst), 2);
+    backend.tag_create(&repo, "v1", None, false).unwrap();
+    assert_eq!(times.load(Ordering::SeqCst), 3);
+    backend.tag_delete(&repo, "v1").unwrap();
+    assert_eq!(times.load(Ordering::SeqCst), 4);
+}

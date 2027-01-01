@@ -95,7 +95,7 @@ pub(super) fn checkout_branch(
 }
 
 pub(super) fn stage_paths(
-    _backend: &Git2Backend,
+    backend: &Git2Backend,
     path: &Path,
     pathspecs: &[&str],
 ) -> ModelResult<GitStageResult> {
@@ -108,7 +108,7 @@ pub(super) fn stage_paths(
             None,
         )
         .map_err(git_error)?;
-    index.write().map_err(git_error)?;
+    backend.unbroken(|| index.write()).map_err(git_error)?;
 
     // AD1 self-verify: re-open the repo so the index is read fresh from disk,
     // and confirm every requested *file* persisted into the index. Directory
@@ -137,7 +137,7 @@ pub(super) fn stage_paths(
 }
 
 pub(super) fn stage_paths_allowing_other_conflicts(
-    _backend: &Git2Backend,
+    backend: &Git2Backend,
     path: &Path,
     pathspecs: &[&str],
 ) -> ModelResult<GitStageResult> {
@@ -162,7 +162,7 @@ pub(super) fn stage_paths_allowing_other_conflicts(
             }
         }
     }
-    index.write().map_err(git_error)?;
+    backend.unbroken(|| index.write()).map_err(git_error)?;
 
     let verify = open_repo(path)?.index().map_err(git_error)?;
     for spec in pathspecs {
