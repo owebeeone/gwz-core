@@ -8,6 +8,7 @@ pub(crate) mod remote_failure;
 #[cfg(test)]
 mod tests;
 mod url_scheme;
+mod user_config;
 mod verify_checkout_state;
 mod worktree_status_char;
 
@@ -21,5 +22,6 @@ pub use programs::{OUTPUT_LIMIT, SharedTerminal};
 pub use remote::RemoteGit;
 pub(crate) use remote::{check, hear, listed};
 pub use url_scheme::*;
+pub use user_config::sign_in_rules;
 pub(crate) use verify_checkout_state::*;
 pub(crate) use worktree_status_char::*;
