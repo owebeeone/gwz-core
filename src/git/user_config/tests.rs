@@ -115,7 +115,12 @@ cfg_if::cfg_if! {
         fn a_link_that_leads_nowhere_is_told() {
             let (home, file) = home(Some(""));
             fs::remove_file(&file).unwrap();
+            let folder = file.parent().unwrap();
             symlink(home.path().join("gone"), &file).unwrap();
+            let failure = sign_in_rules(Some(home.path())).unwrap_err();
+            assert_eq!(failure.kind(), FailureKind::BadSetting, "{failure}");
+            fs::remove_dir_all(folder).unwrap();
+            symlink(home.path().join("gone"), folder).unwrap();
             let failure = sign_in_rules(Some(home.path())).unwrap_err();
             assert_eq!(failure.kind(), FailureKind::BadSetting, "{failure}");
         }

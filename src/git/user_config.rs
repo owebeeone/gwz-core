@@ -30,14 +30,23 @@ pub fn sign_in_rules(home: Option<&Path>) -> Result<SignInRules, Failure> {
         let new = OpenOptions::new().write(true).create_new(true).open(&file);
         let _ = new.and_then(|mut new| new.write_all(text(usual).as_bytes()));
     }
-    if there().is_err() {
-        return Ok(usual);
-    }
-    // The library takes a file that is not there for an empty one.
-    fs::metadata(&file).map_err(|error| {
+    let unread = |error| {
         let text = format!("~/.gwz.conf/config cannot be read: {error}");
         Failure::new(FailureKind::BadSetting, text)
-    })?;
+    };
+    if let Err(error) = there() {
+        if fs::symlink_metadata(&folder).is_ok_and(|folder| folder.is_symlink()) {
+            fs::metadata(&folder).map_err(unread)?;
+        }
+        return match error.kind() {
+            ErrorKind::NotFound | ErrorKind::PermissionDenied | ErrorKind::NotADirectory => {
+                Ok(usual)
+            }
+            _ => Err(unread(error)),
+        };
+    }
+    // The library takes a file that is not there for an empty one.
+    fs::metadata(&file).map_err(unread)?;
     let unusable = |error| unusable(error, home);
     let config = git2::Config::open(&file).map_err(unusable)?;
     Ok(SignInRules {
