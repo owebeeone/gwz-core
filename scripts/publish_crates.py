@@ -13,7 +13,7 @@ What it does, in one pass over the publish order:
   disagree with the tag. A publish is permanent; only the version check is
   cheap.
 - Runs `scripts/neighbours.py published` next, and stops if crates.io lacks a
-  crate of gwz-crates or git2-rs at the version `Cargo.lock` names: gwz-core
+  crate of gwz-crates, gwz-git or git2-rs at the version `Cargo.lock` names: gwz-core
   could not be published, and it comes last, after the thirteen internals.
 - Takes the order from the same script's `--print-publish-order` (the thirteen
   published internals in dependency order, then `gwz-core`) and each crate's
@@ -231,7 +231,7 @@ class Publisher:
         )
         if result.returncode != 0:
             raise PublishError(
-                "crates of gwz-crates or git2-rs are not on crates.io (named above); publish them "
+                "crates of gwz-crates, gwz-git or git2-rs are not on crates.io (named above); publish them "
                 "from their repositories, then run this again"
             )
 

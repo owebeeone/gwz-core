@@ -221,7 +221,7 @@ class PlanTests(PublisherTestCase):
     def test_a_neighbour_that_is_not_published_stops_before_any_lookup_or_publish(self) -> None:
         runner = FakeRunner(neighbours=1)
         message, _ = self.expect_failure(runner)
-        self.assertIn("gwz-crates or git2-rs", message)
+        self.assertIn("gwz-crates, gwz-git or git2-rs", message)
         self.assertEqual([], runner.probes)
         self.assertEqual([], runner.published())
 

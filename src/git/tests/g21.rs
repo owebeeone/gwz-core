@@ -56,9 +56,11 @@ fn a_cancelled_operation_commits_and_tags_nothing_and_says_it_was_cancelled() {
             backend.tag_delete(&repo, "old").unwrap_err(),
         ] {
             assert_eq!(error.code, ErrorCode::Cancelled, "{error}");
-            assert_eq!(
-                error.message,
-                "git was stopped: the operation was cancelled"
+            let message = error.message;
+            assert!(
+                message.starts_with("git ")
+                    && message.ends_with(" was stopped: the operation was cancelled"),
+                "{message}"
             );
         }
     }
@@ -66,23 +68,56 @@ fn a_cancelled_operation_commits_and_tags_nothing_and_says_it_was_cancelled() {
     assert_eq!(Git2Backend::new().tag_list(&repo).unwrap(), ["old"]);
 }
 
+/// What a user without Git reads. The program has another name here, and is as missing.
 #[test]
-fn a_program_that_does_not_start_is_a_failed_git_command() {
-    let program = || Program::new("no-such-program-gwz");
-    for error in [
-        Programs::default().run("git x", program()).unwrap_err(),
-        Programs::default()
-            .run_on_terminal("git x", program())
-            .unwrap_err(),
+fn without_git_the_error_says_what_it_was_needed_for() {
+    for (asks, terminal) in [
+        (false, None),
+        (true, None),
+        (true, Some(Default::default())),
     ] {
+        let error = Programs::new(Cancel::new(), terminal)
+            .run_git(
+                "git x",
+                Program::new("no-such-program-gwz"),
+                "a hook has to run",
+                asks,
+            )
+            .unwrap_err();
         assert_eq!(error.code, ErrorCode::GitCommandFailed);
-        let reason = error.message.strip_prefix("failed to run git x: ");
-        // The system's words alone, as `std` gives them.
-        assert!(
-            reason.is_some_and(|reason| !reason.contains("no-such-program-gwz")),
-            "{error}"
+        assert_eq!(
+            error.message,
+            "git x needs the program git, which was not found: a hook has to run"
         );
     }
+}
+
+/// What `program` does is tested in gwz-cli, whose tests can run without a `git`.
+#[test]
+fn a_setting_that_cannot_be_used_stops_commits_and_tags() {
+    let temp = TempDir::new("committer");
+    let repo = repository(&temp, "repo");
+    let head = Git2Backend::new().head(&repo).unwrap();
+    let home = temp.path().join("home");
+    std::fs::create_dir_all(home.join(".gwz.conf")).unwrap();
+    std::fs::write(
+        home.join(".gwz.conf/config"),
+        "[git]\n\tcommits = sometimes\n",
+    )
+    .unwrap();
+    let backend = Git2Backend::new().with_home(home);
+    for error in [
+        backend.commit(&repo, "work", true).unwrap_err(),
+        backend.tag_create(&repo, "v1", None, false).unwrap_err(),
+        backend.tag_delete(&repo, "v1").unwrap_err(),
+    ] {
+        assert_eq!(error.code, ErrorCode::InvalidRequest);
+        assert_eq!(
+            error.message,
+            "git.commits in ~/.gwz.conf/config has to be auto or program"
+        );
+    }
+    assert_eq!(Git2Backend::new().head(&repo).unwrap(), head);
 }
 
 /// A Ctrl-C can kill what guards a program before that has started, and be

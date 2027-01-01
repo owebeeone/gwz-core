@@ -13,6 +13,7 @@ use super::*;
 
 mod authority_backend;
 mod backend;
+mod commits;
 mod comparison;
 mod contract;
 mod factory;
@@ -24,6 +25,7 @@ mod preservation_image;
 mod preservation_root;
 mod pull_update;
 pub(in crate::git) mod push_plan;
+mod reads;
 mod recovery_support;
 mod refs;
 mod repository;
@@ -86,34 +88,8 @@ macro_rules! delegate {
 }
 
 impl GitBackend for Git2Backend {
-    fn repository_index(&self, path: &Path) -> ModelResult<GitIndexSnapshot> {
-        let repo = open_repo(path)?;
-        let index = repo.index().map_err(git_error)?;
-        Ok(GitIndexSnapshot {
-            path: index.path().map(Path::to_path_buf),
-            entries: index
-                .iter()
-                .map(|e| GitIndexEntry {
-                    path: e.path,
-                    object_id: e.id.as_bytes().to_vec(),
-                    mode: e.mode,
-                    flags: e.flags,
-                    flags_extended: e.flags_extended,
-                    ctime: (e.ctime.seconds(), e.ctime.nanoseconds()),
-                    mtime: (e.mtime.seconds(), e.mtime.nanoseconds()),
-                    stat: [e.dev, e.ino, e.uid, e.gid, e.file_size],
-                })
-                .collect(),
-        })
-    }
-    fn repository_paths(&self, path: &Path) -> ModelResult<GitRepositoryPaths> {
-        let repo = open_repo(path)?;
-        Ok(GitRepositoryPaths {
-            worktree: repo.workdir().map(Path::to_path_buf),
-            git_dir: repo.path().to_path_buf(),
-            common_dir: repo.commondir().to_path_buf(),
-        })
-    }
+    delegate!(repository_index(path: &Path) -> ModelResult<GitIndexSnapshot> => reads::repository_index);
+    delegate!(repository_paths(path: &Path) -> ModelResult<GitRepositoryPaths> => reads::repository_paths);
 
     fn root_preservation_image(
         &self,
@@ -245,9 +221,9 @@ impl GitBackend for Git2Backend {
         let repo = identity_repo.map(open_repo).transpose()?;
         transport_support::identity::for_remote(self, repo.as_ref(), Some(remote), url).map(|_| ())
     }
-    delegate!(is_repository(path: &Path) -> ModelResult<bool> => repository::is_repository);
-    delegate!(commit_exists(path: &Path, oid: &str) -> ModelResult<bool> => repository::commit_exists);
-    delegate!(read_file_at_commit(path: &Path, commit: &str, relative_path: &str,) -> ModelResult<Option<Vec<u8>>> => repository::read_file_at_commit);
+    delegate!(is_repository(path: &Path) -> ModelResult<bool> => reads::is_repository);
+    delegate!(commit_exists(path: &Path, oid: &str) -> ModelResult<bool> => reads::commit_exists);
+    delegate!(read_file_at_commit(path: &Path, commit: &str, relative_path: &str,) -> ModelResult<Option<Vec<u8>>> => reads::read_file_at_commit);
     delegate!(commit_matches_merge(path: &Path, commit: &str, first_parent: &str, second_parent: &str, message: &str,) -> ModelResult<bool> => merge_prepared::commit_matches_merge);
     delegate!(commit_matches_prepared_merge(path: &Path, commit: &str, first_parent: &str, second_parent: &str, message: &str, prepared: &GitPreparedCommit,) -> ModelResult<bool> => merge_prepared::commit_matches_prepared_merge);
     delegate!(create_repo(path: &Path) -> ModelResult<GitCreateResult> => repository::create_repo);
@@ -340,30 +316,30 @@ impl GitBackend for Git2Backend {
     delegate!(stash_apply(path: &Path, target: &GitStashTarget, options: GitStashRestoreOptions,) -> ModelResult<()> => stash::stash_apply);
     delegate!(stash_pop(path: &Path, target: &GitStashTarget, options: GitStashRestoreOptions,) -> ModelResult<()> => stash::stash_pop);
     delegate!(stash_drop(path: &Path, target: &GitStashTarget) -> ModelResult<()> => stash::stash_drop);
-    delegate!(status(path: &Path) -> ModelResult<GitStatus> => repository::status);
-    delegate!(status_with_options(path: &Path, options: GitStatusOptions,) -> ModelResult<GitStatus> => repository::status_with_options);
-    delegate!(head(path: &Path) -> ModelResult<GitHeadState> => repository::head);
-    delegate!(remotes(path: &Path) -> ModelResult<Vec<GitRemote>> => transport::remotes);
+    delegate!(status(path: &Path) -> ModelResult<GitStatus> => reads::status);
+    delegate!(status_with_options(path: &Path, options: GitStatusOptions,) -> ModelResult<GitStatus> => reads::status_with_options);
+    delegate!(head(path: &Path) -> ModelResult<GitHeadState> => reads::head);
+    delegate!(remotes(path: &Path) -> ModelResult<Vec<GitRemote>> => reads::remotes);
     delegate!(add_remote(path: &Path, name: &str, url: &str) -> ModelResult<GitRemoteResult> => transport::add_remote);
     delegate!(last_known_ref(path: &Path, remote: &str, destination: &str) -> ModelResult<Option<String>> => push_plan::last_known_ref);
     delegate!(fetch_anonymous(path: &Path, url: &str, refspecs: &[&str]) -> ModelResult<GitFetchResult> => transport::fetch_anonymous);
     delegate!(push_anonymous(path: &Path, url: &str, refspec: &str) -> ModelResult<GitPushResult> => transport::push_anonymous);
     delegate!(stage_paths(path: &Path, pathspecs: &[&str]) -> ModelResult<GitStageResult> => repository::stage_paths);
     delegate!(stage_paths_allowing_other_conflicts(path: &Path, pathspecs: &[&str],) -> ModelResult<GitStageResult> => repository::stage_paths_allowing_other_conflicts);
-    delegate!(commit(path: &Path, message: &str, all: bool) -> ModelResult<GitCommitResult> => repository::commit);
+    delegate!(commit(path: &Path, message: &str, all: bool) -> ModelResult<GitCommitResult> => commits::commit);
     delegate!(commit_merge_resolution(path: &Path, message: &str) -> ModelResult<GitCommitResult> => merge_recovery::commit_merge_resolution);
     delegate!(commit_merge_resolution_checked(path: &Path, target_branch: &str, expected_before: &str, expected_merge_head: &str, message: &str, attribution: Option<&crate::model::OperationAttribution>,) -> ModelResult<GitCommitResult> => merge_recovery::commit_merge_resolution_checked);
     delegate!(prepare_merge_resolution_checked(path: &Path, target_branch: &str, expected_before: &str, expected_merge_head: &str, attribution: Option<&crate::model::OperationAttribution>,) -> ModelResult<GitPreparedCommit> => merge_recovery::prepare_merge_resolution_checked);
     delegate!(validate_prepared_merge_resolution_state(path: &Path, target_branch: &str, expected_before: &str, expected_merge_head: &str, prepared: &GitPreparedCommit,) -> ModelResult<()> => merge_recovery::validate_prepared_merge_resolution_state);
     delegate!(commit_prepared_merge_resolution_checked(path: &Path, target_branch: &str, expected_before: &str, expected_merge_head: &str, message: &str, prepared: &GitPreparedCommit,) -> ModelResult<GitCommitResult> => merge_recovery::commit_prepared_merge_resolution_checked);
-    delegate!(tag_create(path: &Path, name: &str, message: Option<&str>, signed: bool,) -> ModelResult<GitTagResult> => refs::tag_create);
-    delegate!(tag_list(path: &Path) -> ModelResult<Vec<String>> => refs::tag_list);
-    delegate!(tag_delete(path: &Path, name: &str) -> ModelResult<()> => refs::tag_delete);
+    delegate!(tag_create(path: &Path, name: &str, message: Option<&str>, signed: bool,) -> ModelResult<GitTagResult> => commits::tag_create);
+    delegate!(tag_list(path: &Path) -> ModelResult<Vec<String>> => reads::tag_list);
+    delegate!(tag_delete(path: &Path, name: &str) -> ModelResult<()> => commits::tag_delete);
     delegate!(read_ref(path: &Path, ref_spec: &str) -> ModelResult<Option<String>> => refs::read_ref);
-    delegate!(is_ancestor(path: &Path, ancestor: &str, descendant: &str) -> ModelResult<bool> => refs::is_ancestor);
-    delegate!(ahead_behind(path: &Path, local: &str, upstream: &str) -> ModelResult<GitAheadBehind> => refs::ahead_behind);
-    delegate!(merge_base(path: &Path, left: &str, right: &str) -> ModelResult<Option<String>> => comparison::merge_base);
-    delegate!(changed_paths_between(path: &Path, old_commit: &str, new_commit: &str,) -> ModelResult<Vec<String>> => comparison::changed_paths_between);
+    delegate!(is_ancestor(path: &Path, ancestor: &str, descendant: &str) -> ModelResult<bool> => reads::is_ancestor);
+    delegate!(ahead_behind(path: &Path, local: &str, upstream: &str) -> ModelResult<GitAheadBehind> => reads::ahead_behind);
+    delegate!(merge_base(path: &Path, left: &str, right: &str) -> ModelResult<Option<String>> => reads::merge_base);
+    delegate!(changed_paths_between(path: &Path, old_commit: &str, new_commit: &str,) -> ModelResult<Vec<String>> => reads::changed_paths_between);
     delegate!(diff_manifest(path: &Path, comparison: &crate::diff::RepoDiffComparison, options: &crate::diff::RepoDiffOptions,) -> ModelResult<crate::diff::RepoDiffManifest> => comparison::diff_manifest);
     delegate!(resolve_comparison(path: &Path, spec: &crate::diff::ComparisonSpec,) -> ModelResult<crate::diff::RepoDiffComparison> => comparison::resolve_comparison);
 }

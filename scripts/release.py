@@ -17,8 +17,8 @@ automates RELEASE.md steps 1-4 for a given tag:
      is NEVER moved — if ``vX.Y.Z`` already points elsewhere the script aborts.
      Publishing to crates.io happens in CI, never here (plan D5).
 
-gwz-core builds with ``../gwz-crates`` and ``../git2-rs``, on their own version lines. Before any
-gate, both must be checked out at the commits ``.github/*.commit`` pin, and every version of
+gwz-core builds with ``../gwz-crates``, ``../gwz-git`` and ``../git2-rs``, on their own version lines. Before any
+gate, all three must be checked out at the commits ``.github/*.commit`` pin, and every version of
 theirs in ``Cargo.lock`` must be on crates.io: a published manifest keeps the version alone. The
 script names what is missing and stops.
 

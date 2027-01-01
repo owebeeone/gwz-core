@@ -48,21 +48,43 @@ impl Programs {
         self.terminal.is_some()
     }
 
-    /// Runs a program that never asks. `name` stands for it in an error.
-    pub(crate) fn run(&self, name: &str, program: Program) -> ModelResult<Output> {
-        let result = program.run(&self.call(), OUTPUT_LIMIT);
-        result.map_err(|error| self.failed(name, &error))
+    /// Runs `git` for what GWZ does not do itself, and says what that is if there is
+    /// no `git`. `asks` is for a command that may ask the user something, or whose hooks
+    /// may. If the operation has no terminal, it fails when it asks.
+    pub(crate) fn run_git(
+        &self,
+        name: &str,
+        program: Program,
+        why: &str,
+        asks: bool,
+    ) -> ModelResult<Output> {
+        let result = match &self.terminal {
+            Some(terminal) if asks => {
+                let mut terminal = terminal.lock().unwrap_or_else(PoisonError::into_inner);
+                program.run_on_terminal(&self.call(), OUTPUT_LIMIT, &mut terminal)
+            }
+            _ => program.run(&self.call(), OUTPUT_LIMIT),
+        };
+        result.map_err(|error| match &error {
+            ProcessError::NotStarted { source, .. } if source.kind() == ErrorKind::NotFound => {
+                ModelError::new(
+                    ErrorCode::GitCommandFailed,
+                    format!("{name} needs the program git, which was not found: {why}"),
+                )
+            }
+            _ => self.failed(name, &error),
+        })
     }
 
-    /// Runs a program that may ask the user something, or whose hooks may. If
-    /// the operation has no terminal, it fails when it asks.
-    pub(crate) fn run_on_terminal(&self, name: &str, program: Program) -> ModelResult<Output> {
-        let Some(terminal) = &self.terminal else {
-            return self.run(name, program);
-        };
-        let mut terminal = terminal.lock().unwrap_or_else(PoisonError::into_inner);
-        let result = program.run_on_terminal(&self.call(), OUTPUT_LIMIT, &mut terminal);
-        result.map_err(|error| self.failed(name, &error))
+    /// Fails if the operation has been cancelled.
+    pub(crate) fn check(&self, name: &str) -> ModelResult<()> {
+        let stopped = self.call().check();
+        stopped.map_err(|failure| {
+            ModelError::new(
+                ErrorCode::Cancelled,
+                format!("{name} was stopped: {failure}"),
+            )
+        })
     }
 
     fn call(&self) -> CallContext {

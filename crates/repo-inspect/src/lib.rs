@@ -65,7 +65,7 @@ mod fixtures;
 #[cfg(test)]
 mod tests;
 
-pub use config_error::safe_git_message;
+pub use config_error::{safe_git_message, safe_message};
 pub use environment::Environment;
 
 /// Inspects repositories on the local filesystem.

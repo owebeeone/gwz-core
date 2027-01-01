@@ -10,7 +10,11 @@ const INVALID_ESCAPE: &str = "invalid escape at ";
 /// repository or configuration file being read, when the caller knows it; the
 /// global and system files are always searched.
 pub fn safe_git_message(error: &git2::Error, near: Option<&Path>) -> String {
-    let message = error.message();
+    safe_message(error.message(), near)
+}
+
+/// [`safe_git_message`] for the message alone.
+pub fn safe_message(message: &str, near: Option<&Path>) -> String {
     let Some(at) = message.find(INVALID_ESCAPE) else {
         return message.to_owned();
     };

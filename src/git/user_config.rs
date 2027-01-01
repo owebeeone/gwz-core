@@ -12,6 +12,7 @@ const REFUSED_SESSION: &str = "https.refusedWindowsSession";
 const NAME_ALONE: &str = "https.nameWithoutPassword";
 const PROCESS: &str = "core.process";
 const CLONE_HOSTS: &str = "core.cloneHosts";
+const COMMITS: &str = "git.commits";
 
 /// Where the core of GWZ runs, which works on repositories and holds no credential.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -31,6 +32,16 @@ pub enum CloneHosts {
     SameHost,
     /// Any that a workspace names which is only being cloned.
     Any,
+}
+
+/// Who makes commits and tags.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Commits {
+    /// GWZ, where the result is exactly Git's, and else the program `git`.
+    #[default]
+    Auto,
+    /// Always the program `git`.
+    Program,
 }
 
 /// What the user has settled about signing in over HTTPS. Where there is no such file yet, one
@@ -60,6 +71,12 @@ pub fn core_process(home: Option<&Path>) -> Result<(CoreProcess, CloneHosts), Fa
         setting(home, PROCESS, process, &PROCESSES)?,
         setting(home, CLONE_HOSTS, hosts, &HOSTS)?,
     ))
+}
+
+/// What the user has settled about commits and tags, in the same file, which this does
+/// not write.
+pub(crate) fn commits(home: Option<&Path>) -> Result<Commits, Failure> {
+    setting(home, COMMITS, Commits::default(), &COMMITTERS)
 }
 
 /// A home that is not absolute would be a folder of whatever workspace this runs in.
@@ -127,6 +144,8 @@ const PROCESSES: [(&str, CoreProcess); 2] = [
 const HOSTS: [(&str, CloneHosts); 2] =
     [("sameHost", CloneHosts::SameHost), ("any", CloneHosts::Any)];
 
+const COMMITTERS: [(&str, Commits); 2] = [("auto", Commits::Auto), ("program", Commits::Program)];
+
 /// The library names the file with its folder, which has the user's name in it.
 fn unusable(error: git2::Error, home: &Path) -> Failure {
     let forward = home.to_string_lossy().replace('\\', "/");
@@ -171,6 +190,7 @@ fn text(rules: SignInRules) -> String {
     let name_alone = word(rules.name_alone, &NAMES_ALONE);
     let process = word(CoreProcess::default(), &PROCESSES);
     let hosts = word(CloneHosts::default(), &HOSTS);
+    let commits = word(Commits::default(), &COMMITTERS);
     format!(
         "\
 # Your settings for gwz and gwz-py. gwz wrote this file because there was none, and does not
@@ -202,6 +222,13 @@ fn text(rules: SignInRules) -> String {
 \t#   sameHost  hosts of an address that you or the workspace have named before
 \t#   any       any host that the workspace names, also one that is only being cloned
 \tcloneHosts = {hosts}
+
+[git]
+\t# Who makes commits and tags.
+\t#   auto     gwz, where the result is exactly what git makes. Where a hook has to run, a
+\t#            signature is asked for, or something else needs it, git does
+\t#   program  always the program git
+\tcommits = {commits}
 "
     )
 }

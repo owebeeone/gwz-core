@@ -10,7 +10,7 @@ Cargo lock resolved it to and with the features the manifests request:
 
 - hub `crates`: `gwz-cli`, against `//:Cargo.lock`;
 - hub `gwz_core_crates`: `gwz-core`, `gwz-core/crates/*`,
-  `gwz-crates/crates/*` and the fork of git2 in `git2-rs`, against
+  `gwz-crates/crates/*`, `gwz-git` and the fork of git2 in `git2-rs`, against
   `//gwz-core:Cargo.lock`, and what that lock does not hold, because only the
   programs use it (`gwz-ssh`), against `//:Cargo.lock`. Their features are
   added up, as Cargo does. It is compared if it is a `from_specs` hub.
@@ -78,7 +78,7 @@ DEFAULT_WORKSPACE_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_HUB = "crates"
 CORE_HUB = "gwz_core_crates"
 CORE_DIR = "gwz-core"
-CORE_CRATES = (CORE_DIR, "gwz-core/crates/*", "gwz-crates/crates/*")
+CORE_CRATES = (CORE_DIR, "gwz-core/crates/*", "gwz-crates/crates/*", "gwz-git")
 # Where the fork's crates are, and what builds them.
 FORK_CRATES = {
     "git2-rs": "gwz-core/bazel/git2.BUILD.bazel",

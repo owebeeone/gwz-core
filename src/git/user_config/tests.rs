@@ -169,3 +169,21 @@ fn a_process_of_its_own_for_the_core_is_a_setting_of_the_same_file() {
     let failure = core_process(Some(home.path())).unwrap_err().to_string();
     assert!(failure.contains("has to be inside or child"), "{failure}");
 }
+
+#[test]
+fn who_makes_commits_is_a_setting_of_the_same_file() {
+    let (home, file) = home(None);
+    assert_eq!(commits(Some(home.path())).unwrap(), Commits::Auto);
+    assert!(!file.exists(), "only what reaches a server writes it");
+    sign_in_rules(Some(home.path())).unwrap();
+    let written = fs::read_to_string(&file).unwrap();
+    assert!(written.contains("\n[git]\n"), "{written}");
+    assert!(written.contains("\tcommits = auto\n"), "{written}");
+    fs::write(
+        &file,
+        written.replace("commits = auto", "commits = program"),
+    )
+    .unwrap();
+    assert_eq!(commits(Some(home.path())).unwrap(), Commits::Program);
+    assert_eq!(commits(None).unwrap(), Commits::Auto);
+}

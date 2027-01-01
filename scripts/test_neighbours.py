@@ -128,7 +128,7 @@ class NeighbourTests(unittest.TestCase):
             before, after = tomllib.loads(text), tomllib.loads(formed)
             for table in ("dependencies", "dev-dependencies"):
                 for name, spec in before.get(table, {}).items():
-                    if isinstance(spec, dict) and re.search("gwz-crates|git2-rs", spec.get("path", "")):
+                    if isinstance(spec, dict) and re.search("gwz-crates|gwz-git|git2-rs", spec.get("path", "")):
                         del spec["path"]
                     self.assertEqual(spec, after[table][name])
 
@@ -143,11 +143,12 @@ class NeighbourTests(unittest.TestCase):
         (self.root / "gwz.conf").mkdir()
         lock = "\n".join(
             f"  mem_{name}:\n    path: {name}\n    source_kind: git\n    commit: {letter * 40}\n    branch: main"
-            for name, letter in (("git2-rs", "a"), ("gwz-core", "c"), ("gwz-crates", "b"))
+            for name, letter in (("git2-rs", "a"), ("gwz-core", "c"), ("gwz-crates", "b"), ("gwz-git", "e"))
         )
         (self.root / "gwz.conf" / "gwz.lock.yml").write_text(lock + "\n", encoding="utf-8")
         self.pin("git2-rs", "a" * 40)
         self.pin("gwz-crates", "b" * 40)
+        self.pin("gwz-git", "e" * 40)
         self.assertEqual([], neighbours.unlike_the_lock(self.root, [self.core]))
         self.pin("gwz-crates", "d" * 40)
         [problem] = neighbours.unlike_the_lock(self.root, [self.core])

@@ -9,6 +9,10 @@ pub struct Git2Repository {
     pub(crate) filesystem: std::sync::Arc<dyn crate::filesystem::FileSystem>,
     pub(crate) identities: super::transport_support::identity::Selection,
     pub(crate) observations: super::transport_observations::TransportObservations,
+    /// What Git's commit and tag read of the environment of this process.
+    pub(crate) environment: std::sync::Arc<gwz_git::native_commit::GitEnvironment>,
+    /// The name of the folder that this process was started in, if it has another one.
+    pub(crate) called: Option<crate::git::called_name::CalledName>,
     pub(crate) programs: crate::git::programs::Programs,
     /// See [`Git2Backend::ending_process_with`].
     pub(crate) end_process: Option<std::sync::Arc<dyn Fn() + Send + Sync>>,
@@ -51,6 +55,10 @@ impl Git2Backend {
             filesystem: crate::filesystem::native_filesystem(),
             identities: Default::default(),
             observations: Default::default(),
+            environment: std::sync::Arc::new(gwz_git::native_commit::GitEnvironment::from_vars(
+                std::env::vars_os(),
+            )),
+            called: crate::git::called_name::CalledName::of_this_process(),
             programs: Default::default(),
             end_process: None,
             connector: None,

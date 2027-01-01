@@ -11,6 +11,7 @@ mod coalesce;
 mod filter;
 mod handler;
 mod merge;
+mod path_history;
 mod request;
 
 pub(super) use handler::handle_log;
@@ -25,14 +26,11 @@ use std::path::Path;
 #[cfg(test)]
 use std::sync::{Mutex, OnceLock};
 
-use gwz_connect::{CallContext, Cancel};
-use gwz_process::Program;
-
 use crate::artifact::ArtifactSourceKind;
-use crate::git::programs::{OUTPUT_LIMIT, reason};
 use crate::model::ModelResult;
 
 use filter::CommitLogFilters;
+use path_history::PathHistory;
 
 /// Internal identity for the repository carrying one raw entry or degradation.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -151,13 +149,7 @@ enum MessagesState<'repo> {
         repository: &'repo git2::Repository,
         walk: git2::Revwalk<'repo>,
     },
-    PathWalk {
-        repository: &'repo git2::Repository,
-        plan: WalkPlan,
-        pathspecs: Vec<String>,
-        first_parent: bool,
-        skip: usize,
-    },
+    Path(PathHistory<'repo>),
     Single(Option<Box<CommitLogEvent>>),
     Done,
 }
@@ -260,16 +252,18 @@ impl<'repo> RepositoryMessages<'repo> {
         pathspecs: &[String],
         filters: &'repo CommitLogFilters,
     ) -> Self {
+        let state = PathHistory::open(repository, plan, pathspecs, filters.first_parent())
+            .map_or_else(
+                |detail| {
+                    let kind = CommitLogDegradationKind::HistoryUnreadable;
+                    MessagesState::Single(Some(Box::new(degradation(target, kind, detail))))
+                },
+                MessagesState::Path,
+            );
         Self {
             target,
             filters,
-            state: MessagesState::PathWalk {
-                repository,
-                plan: plan.clone(),
-                pathspecs: pathspecs.to_vec(),
-                first_parent: filters.first_parent(),
-                skip: 0,
-            },
+            state,
         }
     }
 
@@ -311,69 +305,15 @@ impl<'repo> RepositoryMessages<'repo> {
                     None
                 }
             },
-            MessagesState::PathWalk {
-                repository,
-                plan,
-                pathspecs,
-                first_parent,
-                skip,
-            } => {
+            MessagesState::Path(history) => {
                 #[cfg(test)]
                 let _reader_probe = path_reader_probe_enter(self.target);
-                // The child's directory is explicit: it never inherits the host's.
-                let mut command = Program::new("git")
-                    .current_dir(repository.path())
-                    .arg("--git-dir")
-                    .arg(repository.path())
-                    .arg("rev-list")
-                    .arg("--max-count=1")
-                    .arg(format!("--skip={skip}"));
-                if *first_parent {
-                    command = command.arg("--first-parent");
-                }
-                let output = command
-                    .args(plan.pushes.iter().map(ToString::to_string))
-                    .args(plan.hides.iter().map(|oid| format!("^{oid}")))
-                    .arg("--")
-                    .args(pathspecs.iter())
-                    .env("GIT_OPTIONAL_LOCKS", "0")
-                    .env("GIT_NO_LAZY_FETCH", "1")
-                    // Nobody cancels it: it ends with GWZ.
-                    .run(&CallContext::new(Cancel::new(), None), OUTPUT_LIMIT);
-                match output {
-                    Err(error) => self.fail(format!(
-                        "could not run local path history cursor: {}",
-                        reason(&error)
-                    )),
-                    Ok(output) if !output.status.success() => self.fail(format!(
-                        "local path history cursor exited with {}",
-                        output.status
-                    )),
-                    Ok(output) if output.stdout.is_empty() => {
+                match history.next() {
+                    Some(Ok(commit)) => Some(CommitLogEvent::Entry(entry(self.target, &commit))),
+                    Some(Err(detail)) => self.fail(detail),
+                    None => {
                         self.state = MessagesState::Done;
                         None
-                    }
-                    Ok(output) => {
-                        let line = output.stdout.strip_suffix(b"\n").unwrap_or(&output.stdout);
-                        match std::str::from_utf8(line)
-                            .ok()
-                            .and_then(|line| git2::Oid::from_str(line.trim()).ok())
-                        {
-                            Some(oid) => match repository.find_commit(oid) {
-                                Ok(commit) => {
-                                    *skip += 1;
-                                    Some(CommitLogEvent::Entry(entry(self.target, &commit)))
-                                }
-                                Err(error) => self.fail(format!(
-                                    "could not read path history commit {oid}: {}",
-                                    error.message()
-                                )),
-                            },
-                            None => self.fail(
-                                "local path history cursor returned an invalid object id"
-                                    .to_owned(),
-                            ),
-                        }
                     }
                 }
             }
@@ -513,5 +453,7 @@ fn identity(signature: git2::Signature<'_>) -> CommitLogIdentity {
 mod coalesce_tests;
 #[cfg(test)]
 mod merge_tests;
+#[cfg(test)]
+mod path_history_tests;
 #[cfg(test)]
 mod tests;

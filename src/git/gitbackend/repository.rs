@@ -1,66 +1,7 @@
 use super::repository_support::{
-    branch_ref_name, ensure_branch_at_commit, git_file_status, open_repo,
-    pin_creation_time_filter_neutralization,
+    branch_ref_name, ensure_branch_at_commit, open_repo, pin_creation_time_filter_neutralization,
 };
 use super::*;
-use gwz_process::Program;
-
-pub(super) fn is_repository(_backend: &Git2Backend, path: &Path) -> ModelResult<bool> {
-    match git2::Repository::open(path) {
-        Ok(_) => Ok(true),
-        Err(err) if err.code() == git2::ErrorCode::NotFound => Ok(false),
-        Err(err) => Err(crate::git::git_error_at(path, err)),
-    }
-}
-
-pub(super) fn commit_exists(_backend: &Git2Backend, path: &Path, oid: &str) -> ModelResult<bool> {
-    let Ok(oid) = git2::Oid::from_str(oid) else {
-        return Ok(false);
-    };
-    let repo = open_repo(path)?;
-    let object = match repo.find_object(oid, None) {
-        Ok(object) => object,
-        Err(error) if error.code() == git2::ErrorCode::NotFound => return Ok(false),
-        Err(error) => return Err(git_error(error)),
-    };
-    Ok(object.peel_to_commit().is_ok())
-}
-
-pub(super) fn read_file_at_commit(
-    _backend: &Git2Backend,
-    path: &Path,
-    commit: &str,
-    relative_path: &str,
-) -> ModelResult<Option<Vec<u8>>> {
-    let relative = Path::new(relative_path);
-    if relative.is_absolute()
-        || relative
-            .components()
-            .any(|component| !matches!(component, std::path::Component::Normal(_)))
-    {
-        return Err(ModelError::new(
-            ErrorCode::InvalidRequest,
-            format!("committed file path must be normalized and relative: '{relative_path}'"),
-        ));
-    }
-    let repo = open_repo(path)?;
-    let oid = git2::Oid::from_str(commit).map_err(git_error)?;
-    let commit = repo.find_commit(oid).map_err(git_error)?;
-    let tree = commit.tree().map_err(git_error)?;
-    let entry = match tree.get_path(relative) {
-        Ok(entry) => entry,
-        Err(error) if error.code() == git2::ErrorCode::NotFound => return Ok(None),
-        Err(error) => return Err(git_error(error)),
-    };
-    let object = entry.to_object(&repo).map_err(git_error)?;
-    let blob = object.as_blob().ok_or_else(|| {
-        ModelError::new(
-            ErrorCode::GitCommandFailed,
-            format!("committed path '{relative_path}' is not a file"),
-        )
-    })?;
-    Ok(Some(blob.content().to_vec()))
-}
 
 pub(super) fn create_repo(_backend: &Git2Backend, path: &Path) -> ModelResult<GitCreateResult> {
     let mut opts = git2::RepositoryInitOptions::new();
@@ -153,56 +94,6 @@ pub(super) fn checkout_branch(
     })
 }
 
-pub(super) fn status(backend: &Git2Backend, path: &Path) -> ModelResult<GitStatus> {
-    backend.status_with_options(path, GitStatusOptions::default())
-}
-
-pub(super) fn status_with_options(
-    _backend: &Git2Backend,
-    path: &Path,
-    options: GitStatusOptions,
-) -> ModelResult<GitStatus> {
-    let repo = open_repo(path)?;
-    let mut opts = git2::StatusOptions::new();
-    opts.include_untracked(true)
-        .include_ignored(options.include_ignored)
-        .recurse_untracked_dirs(true)
-        // F17: detect renames so a `git mv` reports `R` + original_path (the status
-        // model already carries `original_path`) instead of an unrelated delete+add.
-        .renames_head_to_index(true)
-        .renames_index_to_workdir(true);
-    let statuses = repo.statuses(Some(&mut opts)).map_err(git_error)?;
-    let mut out = GitStatus::default();
-    for entry in statuses.iter() {
-        let status = entry.status();
-        if status.intersects(staged_statuses()) {
-            out.staged += 1;
-        }
-        if status.intersects(unstaged_statuses()) {
-            out.unstaged += 1;
-        }
-        if status.contains(git2::Status::WT_NEW) {
-            out.untracked += 1;
-        }
-        if status.contains(git2::Status::IGNORED) {
-            out.ignored += 1;
-        }
-        if status.contains(git2::Status::CONFLICTED) {
-            out.unresolved += 1;
-        }
-        if let Some(file) = git_file_status(&entry) {
-            out.files.push(file);
-        }
-    }
-    out.is_dirty = out.staged > 0 || out.unstaged > 0 || out.untracked > 0 || out.unresolved > 0;
-    Ok(out)
-}
-
-pub(super) fn head(_backend: &Git2Backend, path: &Path) -> ModelResult<GitHeadState> {
-    let repo = open_repo(path)?;
-    repo_head(&repo)
-}
-
 pub(super) fn stage_paths(
     _backend: &Git2Backend,
     path: &Path,
@@ -287,45 +178,4 @@ pub(super) fn stage_paths_allowing_other_conflicts(
         }
     }
     Ok(GitStageResult { staged })
-}
-
-pub(super) fn commit(
-    backend: &Git2Backend,
-    path: &Path,
-    message: &str,
-    all: bool,
-) -> ModelResult<GitCommitResult> {
-    // AD1 CLI fallback: run porcelain `git commit` so hooks / signing / committer
-    // config are honored (libgit2's commit honors none of them).
-    let before = backend.head(path)?.commit;
-    // The child's directory is explicit: it never inherits the host's.
-    let command = Program::new("git")
-        .current_dir(path)
-        .arg("-C")
-        .arg(path)
-        .arg("commit")
-        .args(all.then_some("-a"))
-        .arg("-m")
-        .arg(message);
-    let output = backend.programs.run_on_terminal("git commit", command)?;
-    if !output.status.success() {
-        return Err(ModelError::new(
-            ErrorCode::GitCommandFailed,
-            format!(
-                "git commit failed: {}",
-                String::from_utf8_lossy(&output.stderr).trim()
-            ),
-        ));
-    }
-    // AD1 self-verify: HEAD advanced to a new commit (read fresh).
-    let after = backend.head(path)?.commit.ok_or_else(|| {
-        ModelError::new(ErrorCode::GitCommandFailed, "HEAD is unborn after commit")
-    })?;
-    if Some(&after) == before.as_ref() {
-        return Err(ModelError::new(
-            ErrorCode::GitCommandFailed,
-            "git commit did not advance HEAD",
-        ));
-    }
-    Ok(GitCommitResult { commit: after })
 }

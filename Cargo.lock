@@ -321,6 +321,7 @@ dependencies = [
  "gwz-family-model",
  "gwz-family-store",
  "gwz-family-store-contract",
+ "gwz-git",
  "gwz-git-url",
  "gwz-git2",
  "gwz-history-check",
@@ -375,12 +376,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "gwz-git"
+version = "0.1.0"
+dependencies = [
+ "cfg-if",
+ "gwz-git2",
+]
+
+[[package]]
 name = "gwz-git-url"
 version = "0.3.0"
 
 [[package]]
 name = "gwz-git2"
-version = "0.21.1"
+version = "0.21.2"
 dependencies = [
  "bitflags",
  "gwz-libgit2-sys",
@@ -397,7 +406,7 @@ dependencies = [
 
 [[package]]
 name = "gwz-libgit2-sys"
-version = "0.18.9+1.9.7"
+version = "0.18.10+1.9.7"
 dependencies = [
  "cc",
  "libc",

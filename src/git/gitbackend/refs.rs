@@ -2,7 +2,6 @@ use super::repository_support::{
     branch_ref_name, ensure_branch_at_commit, git_branch_record, open_repo, resolve_commit_oid,
 };
 use super::*;
-use gwz_process::Program;
 
 pub(super) fn fast_forward(
     _backend: &Git2Backend,
@@ -164,102 +163,6 @@ pub(super) fn switch_branch(
     })
 }
 
-pub(super) fn tag_create(
-    backend: &Git2Backend,
-    path: &Path,
-    name: &str,
-    message: Option<&str>,
-    signed: bool,
-) -> ModelResult<GitTagResult> {
-    // AD1 CLI fallback: `git tag` so hooks / signing / tagger config are honored.
-    // The child's directory is explicit: it never inherits the host's.
-    let mut command = Program::new("git")
-        .current_dir(path)
-        .arg("-C")
-        .arg(path)
-        .arg("tag");
-    if signed {
-        command = command.arg("-s");
-    } else if message.is_some() {
-        command = command.arg("-a");
-    }
-    if let Some(message) = message {
-        command = command.arg("-m").arg(message);
-    }
-    let output = backend
-        .programs
-        .run_on_terminal("git tag", command.arg(name))?;
-    if !output.status.success() {
-        return Err(ModelError::new(
-            ErrorCode::GitCommandFailed,
-            format!(
-                "git tag failed: {}",
-                String::from_utf8_lossy(&output.stderr).trim()
-            ),
-        ));
-    }
-    // AD1 self-verify: the tag exists (read fresh) and resolves to a commit.
-    if !backend.tag_list(path)?.iter().any(|tag| tag == name) {
-        return Err(ModelError::new(
-            ErrorCode::GitCommandFailed,
-            format!("tag '{name}' missing after creation"),
-        ));
-    }
-    let commit = backend
-        .read_ref(path, &format!("refs/tags/{name}^{{commit}}"))?
-        .ok_or_else(|| {
-            ModelError::new(
-                ErrorCode::GitCommandFailed,
-                format!("tag '{name}' did not resolve"),
-            )
-        })?;
-    Ok(GitTagResult {
-        name: name.to_owned(),
-        commit,
-    })
-}
-
-pub(super) fn tag_list(_backend: &Git2Backend, path: &Path) -> ModelResult<Vec<String>> {
-    let repo = open_repo(path)?;
-    let names = repo.tag_names(None).map_err(git_error)?;
-    let mut tags = Vec::new();
-    for entry in names.iter() {
-        if let Some(name) = entry.map_err(git_error)? {
-            tags.push(name.to_owned());
-        }
-    }
-    tags.sort();
-    Ok(tags)
-}
-
-pub(super) fn tag_delete(backend: &Git2Backend, path: &Path, name: &str) -> ModelResult<()> {
-    let command = Program::new("git")
-        .current_dir(path)
-        .arg("-C")
-        .arg(path)
-        .arg("tag")
-        .arg("-d")
-        .arg(name);
-    let output = backend.programs.run("git tag -d", command)?;
-    if !output.status.success() {
-        return Err(ModelError::new(
-            ErrorCode::GitCommandFailed,
-            format!(
-                "git tag -d failed: {}",
-                String::from_utf8_lossy(&output.stderr).trim()
-            ),
-        ));
-    }
-    // AD1 self-verify: the tag is gone.
-    if backend.tag_list(path)?.iter().any(|tag| tag == name) {
-        return Err(ModelError::new(
-            ErrorCode::GitCommandFailed,
-            format!("tag '{name}' still present after delete"),
-        ));
-    }
-    Ok(())
-}
-
 pub(super) fn read_ref(
     _backend: &Git2Backend,
     path: &Path,
@@ -278,35 +181,4 @@ pub(super) fn read_ref(
         }
         Err(err) => Err(git_error(err)),
     }
-}
-
-pub(super) fn ahead_behind(
-    _backend: &Git2Backend,
-    path: &Path,
-    local: &str,
-    upstream: &str,
-) -> ModelResult<crate::git::GitAheadBehind> {
-    let repo = open_repo(path)?;
-    let local = git2::Oid::from_str(local).map_err(git_error)?;
-    let upstream = git2::Oid::from_str(upstream).map_err(git_error)?;
-    let (ahead, behind) = repo
-        .graph_ahead_behind(local, upstream)
-        .map_err(git_error)?;
-    Ok(crate::git::GitAheadBehind {
-        ahead: ahead as u64,
-        behind: behind as u64,
-    })
-}
-
-pub(super) fn is_ancestor(
-    _backend: &Git2Backend,
-    path: &Path,
-    ancestor: &str,
-    descendant: &str,
-) -> ModelResult<bool> {
-    let repo = open_repo(path)?;
-    let ancestor = git2::Oid::from_str(ancestor).map_err(git_error)?;
-    let descendant = git2::Oid::from_str(descendant).map_err(git_error)?;
-    repo.graph_descendant_of(descendant, ancestor)
-        .map_err(git_error)
 }

@@ -70,9 +70,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_INVENTORY = Path(__file__).with_name("local_clone_inventory.json")
 FIRST_PARTY_PREFIX = "gwz-"
-# Crates of the gwz-crates and git2-rs repositories count as third-party edges here.
+# Crates of the gwz-crates, gwz-git and git2-rs repositories count as third-party edges here.
 NEIGHBOUR_CRATES = (
-    "gwz-connect", "gwz-git-url", "gwz-git2", "gwz-libgit2-sys", "gwz-process", "gwz-wire",
+    "gwz-connect", "gwz-git", "gwz-git-url", "gwz-git2", "gwz-libgit2-sys", "gwz-process", "gwz-wire",
 )
 ROLES = ("contract", "pure", "implementation", "integration", "harness")
 CORE_LOCK = "Cargo.lock"
