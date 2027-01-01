@@ -3,7 +3,7 @@
 //! a repository brings along can set them.
 
 use std::fs::{self, OpenOptions};
-use std::io::Write as _;
+use std::io::{ErrorKind, Write as _};
 use std::path::Path;
 
 use gwz_connect::{Failure, FailureKind, NameAlone, RefusedSession, SignInRules};
@@ -12,24 +12,33 @@ const REFUSED_SESSION: &str = "https.refusedWindowsSession";
 const NAME_ALONE: &str = "https.nameWithoutPassword";
 
 /// What the user has settled about signing in over HTTPS. Where there is no such file yet, one
-/// is written that says what holds. If that cannot be done, or there is no home folder, the
-/// same holds without a file.
+/// is written that says what holds. If that cannot be done, or there is no home folder, or
+/// one that this user may not look into, the same holds without a file.
 pub fn sign_in_rules(home: Option<&Path>) -> Result<SignInRules, Failure> {
     let usual = SignInRules::default();
-    let Some(home) = home else {
+    // A home that is not absolute would be a folder of whatever workspace this runs in.
+    let Some(home) = home.filter(|home| home.is_absolute()) else {
         return Ok(usual);
     };
     let folder = home.join(".gwz.conf");
     let file = folder.join("config");
-    if let Ok(false) = file.try_exists() {
+    // A link that leads nowhere is there, and is told below as a file that cannot be read.
+    let there = || fs::symlink_metadata(&file).map(drop);
+    if there().is_err_and(|error| error.kind() == ErrorKind::NotFound) {
         // Another gwz may write the same at the same time; the file that is there stays.
         let _ = fs::create_dir(&folder);
         let new = OpenOptions::new().write(true).create_new(true).open(&file);
         let _ = new.and_then(|mut new| new.write_all(text(usual).as_bytes()));
     }
-    if let Ok(false) = file.try_exists() {
+    if there().is_err() {
         return Ok(usual);
     }
+    // The library takes a file that is not there for an empty one.
+    fs::metadata(&file).map_err(|error| {
+        let text = format!("~/.gwz.conf/config cannot be read: {error}");
+        Failure::new(FailureKind::BadSetting, text)
+    })?;
+    let unusable = |error| unusable(error, home);
     let config = git2::Config::open(&file).map_err(unusable)?;
     Ok(SignInRules {
         refused_session: one_of(
@@ -37,8 +46,15 @@ pub fn sign_in_rules(home: Option<&Path>) -> Result<SignInRules, Failure> {
             REFUSED_SESSION,
             usual.refused_session,
             &REFUSED_SESSIONS,
+            unusable,
         )?,
-        name_alone: one_of(&config, NAME_ALONE, usual.name_alone, &NAMES_ALONE)?,
+        name_alone: one_of(
+            &config,
+            NAME_ALONE,
+            usual.name_alone,
+            &NAMES_ALONE,
+            unusable,
+        )?,
     })
 }
 
@@ -49,11 +65,12 @@ const REFUSED_SESSIONS: [(&str, RefusedSession); 2] = [
 const NAMES_ALONE: [(&str, NameAlone); 2] =
     [("try", NameAlone::Try), ("askHelper", NameAlone::AskHelper)];
 
-fn unusable(error: git2::Error) -> Failure {
-    let text = format!(
-        "~/.gwz.conf/config cannot be read as a file of Git's format: {}",
-        error.message()
-    );
+/// The library names the file with its folder, which has the user's name in it.
+fn unusable(error: git2::Error, home: &Path) -> Failure {
+    let forward = home.to_string_lossy().replace('\\', "/");
+    let said = error.message().replace(&*home.to_string_lossy(), "~");
+    let said = said.replace(&forward, "~");
+    let text = format!("~/.gwz.conf/config cannot be read as a file of Git's format: {said}");
     Failure::new(FailureKind::BadSetting, text)
 }
 
@@ -63,6 +80,7 @@ fn one_of<T: Copy>(
     key: &str,
     usual: T,
     words: &[(&str, T); 2],
+    unusable: impl Fn(git2::Error) -> Failure,
 ) -> Result<T, Failure> {
     let value = match config.get_string(key) {
         Ok(value) => value,
@@ -92,16 +110,15 @@ fn text(rules: SignInRules) -> String {
     format!(
         "\
 # Your settings for gwz and gwz-py. gwz wrote this file because there was none, and does not
-# change it. It has the format of Git's configuration, so this changes a setting too:
-#   git config --file ~/.gwz.conf/config https.refusedWindowsSession askHelper
+# change it. It has the format of Git's configuration, so this changes a setting too, in
+# PowerShell and in a shell like bash:
+#   git config --file \"$HOME/.gwz.conf/config\" https.refusedWindowsSession askHelper
 
 [https]
-\t# On Windows, a server may refuse the account that you are signed in with and also take a
-\t# password.
-\t#   stop       end with an error
-\t#   askHelper  ask the Git credential helper for a password, as git does. Somebody between
-\t#              you and the server whose certificate your machine trusts could then make the
-\t#              first sign-in fail and get the password.
+\t# On Windows, a server may ask for the account that you are signed in with, refuse it, and
+\t# also take a password. (Where a server asks only for a password, the helper is asked.)
+\t#   stop       end with an error, and ask nobody for a password
+\t#   askHelper  ask the Git credential helper for a password, as git does
 \trefusedWindowsSession = {refused_session}
 
 \t# The address of a remote has a user name and no password, as https://NAME@HOST/.

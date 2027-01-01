@@ -88,6 +88,8 @@ fn a_file_that_cannot_be_understood_is_told_and_not_passed_over() {
         let text = failure.to_string();
         assert!(text.contains(part), "{text}");
         assert!(text.contains("~/.gwz.conf/config"), "{text}");
+        let folder = home.path().file_name().unwrap().to_str().unwrap();
+        assert!(!text.contains(folder), "the home folder is told: {text}");
     }
 }
 
@@ -99,4 +101,38 @@ fn nothing_is_written_where_nothing_can_be() {
     let gone = home.path().join("gone");
     assert_eq!(sign_in_rules(Some(&gone)).unwrap(), usual);
     assert!(!gone.exists());
+    // Relative to whatever folder the program runs in, it would be no home of the user's.
+    let workspace = Path::new("no-home-of-a-user");
+    assert_eq!(sign_in_rules(Some(workspace)).unwrap(), usual);
+    assert!(!workspace.exists());
+}
+
+cfg_if::cfg_if! {
+    if #[cfg(unix)] {
+        use std::os::unix::fs::{PermissionsExt as _, symlink};
+
+        #[test]
+        fn a_link_that_leads_nowhere_is_told() {
+            let (home, file) = home(Some(""));
+            fs::remove_file(&file).unwrap();
+            symlink(home.path().join("gone"), &file).unwrap();
+            let failure = sign_in_rules(Some(home.path())).unwrap_err();
+            assert_eq!(failure.kind(), FailureKind::BadSetting, "{failure}");
+        }
+
+        /// As in a container that runs as another user than the one whose home is set.
+        #[test]
+        fn a_home_of_somebody_else_counts_for_nothing() {
+            let (home, file) = home(Some("[https]\n\trefusedWindowsSession = ask\n"));
+            let set = |mode| fs::set_permissions(home.path(), fs::Permissions::from_mode(mode));
+            set(0o000).unwrap();
+            let closed = fs::symlink_metadata(&file).is_err();
+            let rules = sign_in_rules(Some(home.path()));
+            set(0o700).unwrap();
+            // Root may look into every folder.
+            if closed {
+                assert_eq!(rules.unwrap(), SignInRules::default());
+            }
+        }
+    }
 }
