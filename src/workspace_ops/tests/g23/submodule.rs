@@ -261,7 +261,7 @@ fn with_an_added_submodule(name: &str) -> (Place, crate::MergeResponse, PathBuf)
     let commit = git2::Oid::from_str(&commit).unwrap();
     tree.insert("new", commit, 0o160_000).unwrap();
     let blob = repository.blob(b"odd").unwrap();
-    tree.insert("#odd# ", blob, 0o100_644).unwrap();
+    tree.insert("#odd#", blob, 0o100_644).unwrap();
     commit_on_source(&repository, tree.write().unwrap());
     fs::write(place.app.join("README.md"), "ours\n").unwrap();
     place
@@ -295,7 +295,7 @@ fn an_abort_does_not_delete_work_in_a_submodule_that_the_merge_added() {
     assert_eq!(abort().unwrap().state, crate::MergeOperationState::Aborted);
     assert!(!new.exists());
     // libgit2 would take this name for a comment in a list of patterns.
-    assert!(!place.app.join("#odd# ").exists());
+    assert!(!place.app.join("#odd#").exists());
 }
 
 #[test]
